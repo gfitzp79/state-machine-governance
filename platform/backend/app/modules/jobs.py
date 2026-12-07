@@ -496,7 +496,7 @@ JOBS: tuple[tuple[str, Any], ...] = (
 _RUN_LOCK = 0x5347_4A4F  # "SGJO"
 
 
-def run_all(session: Session, actor_id: str | None = None) -> dict[str, Any]:
+def run_all(session: Session, actor_id: str | None = None, wait: bool = False) -> dict[str, Any]:
     """Run every job, each in its own transaction.
 
     They used to share one transaction committed at the end, and one job
@@ -505,23 +505,42 @@ def run_all(session: Session, actor_id: str | None = None) -> dict[str, Any]:
     response still listed that work as done. Now a job that fails is rolled
     back alone, logged, and named under `failed`.
     """
-    if not session.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": _RUN_LOCK}).scalar():
-        raise Conflict("the scheduled jobs are already running; try again when they finish")
-    result: dict[str, Any] = {}
-    failed: dict[str, str] = {}
-    try:
-        for name, job in JOBS:
+    # The lock lives on a connection of its own, held for the whole run. It is
+    # a session-level lock, and the working session hands its connection back
+    # to the pool at every commit: taken there, the lock could end up held by
+    # an idle pooled connection that the unlock never reached, after which no
+    # run could start.
+    from app.core.db import engine
+
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as guard:
+        # The scheduler skips its turn if a run is in progress. A person who
+        # asked for a run waits for the one in progress to finish, then gets
+        # their own: "try again" is a poor answer to somebody who pressed a button.
+        if wait:
+            guard.execute(text("SET lock_timeout = '60s'"))
             try:
-                result[name] = job(session, actor_id)
-                session.commit()
-            except Exception as exc:  # one job's failure is not the next job's
-                session.rollback()
-                logger.exception("scheduled job %s failed", name)
-                result[name] = None
-                failed[name] = type(exc).__name__ + ": " + str(getattr(exc, "message", exc))[:300]
-    finally:
-        session.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _RUN_LOCK})
-        session.commit()
+                guard.execute(text("SELECT pg_advisory_lock(:k)"), {"k": _RUN_LOCK})
+            except Exception as exc:
+                raise Conflict(
+                    "the scheduled jobs have been running for over a minute; try again shortly"
+                ) from exc
+        elif not guard.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": _RUN_LOCK}).scalar():
+            raise Conflict("the scheduled jobs are already running; try again when they finish")
+
+        result: dict[str, Any] = {}
+        failed: dict[str, str] = {}
+        try:
+            for name, job in JOBS:
+                try:
+                    result[name] = job(session, actor_id)
+                    session.commit()
+                except Exception as exc:  # one job's failure is not the next job's
+                    session.rollback()
+                    logger.exception("scheduled job %s failed", name)
+                    result[name] = None
+                    failed[name] = type(exc).__name__ + ": " + str(getattr(exc, "message", exc))[:300]
+        finally:
+            guard.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _RUN_LOCK})
     result["failed"] = failed
     return result
 

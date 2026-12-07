@@ -267,4 +267,4 @@ def run_scheduled_jobs(session: DbSession, user: CurrentUser) -> dict[str, Any]:
     them observable and testable rather than invisible background behaviour."""
     from app.modules.jobs import run_all
 
-    return run_all(session, actor_id=user.id)
+    return run_all(session, actor_id=user.id, wait=True)
