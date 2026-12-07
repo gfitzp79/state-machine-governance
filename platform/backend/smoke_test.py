@@ -15,11 +15,26 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import date, timedelta
 import urllib.error
 import urllib.request
 
 BASE = "http://localhost:8000/api"
 PASSWORD = "changeme123"
+
+
+def days_from_now(days):
+    """A date relative to today. These used to be literals such as 2026-11-01,
+    and the suite began failing the day that date passed: the platform refused
+    an acceptance that had already expired (RINV-11), which is the platform
+    being right and the test being a calendar."""
+    return (date.today() + timedelta(days=days)).isoformat()
+
+
+# Inside every window the shipped config sets: 180 days for a Moderate
+# acceptance, 365 for a threat acceptance and for a policy exception.
+IN_30_DAYS = days_from_now(30)
+IN_90_DAYS = days_from_now(90)
 
 PASSED: list[str] = []
 FAILED: list[str] = []
@@ -138,7 +153,7 @@ def main() -> int:
         "/risks/" + risk3["id"] + "/treatment-decision",
         {
             "treatment_strategy": "Accept",
-            "acceptance_expiry_date": "2027-01-01",
+            "acceptance_expiry_date": IN_90_DAYS,
             "acceptance_rationale": "business has decided to carry this",
         },
         analyst,
@@ -167,7 +182,7 @@ def main() -> int:
         "/risks/" + risk2["id"] + "/treatment-decision",
         {
             "treatment_strategy": "Accept",
-            "acceptance_expiry_date": "2026-11-01",
+            "acceptance_expiry_date": IN_30_DAYS,
             "acceptance_rationale": "compensating detection in place pending TRT-002",
         },
         analyst,
@@ -192,7 +207,7 @@ def main() -> int:
         "/risks/" + risk2["id"] + "/treatment-decision",
         {
             "treatment_strategy": "Accept",
-            "acceptance_expiry_date": "2026-11-01",
+            "acceptance_expiry_date": IN_30_DAYS,
             "acceptance_rationale": "compensating detection in place pending TRT-002",
             "acceptance_approved_by": vp["id"],
         },
@@ -212,7 +227,7 @@ def main() -> int:
         "/risks/" + risk2["id"] + "/treatment-decision",
         {
             "treatment_strategy": "Accept",
-            "acceptance_expiry_date": "2026-11-01",
+            "acceptance_expiry_date": IN_30_DAYS,
             "acceptance_rationale": "compensating detection in place pending TRT-002",
         },
         vp_token,
@@ -222,7 +237,7 @@ def main() -> int:
           body.get("acceptance_approved_by") == vp["id"], body.get("acceptance_approved_by"))
     check(
         "the expiry is recorded",
-        body.get("acceptance_expiry_date") == "2026-11-01",
+        body.get("acceptance_expiry_date") == IN_30_DAYS,
         body.get("acceptance_expiry_date"),
     )
     status, entries = call(
@@ -233,7 +248,7 @@ def main() -> int:
     check(
         "the date survived the JSONB write",
         any(
-            d["changed_fields"].get("acceptance_expiry_date", {}).get("to") == "2026-11-01"
+            d["changed_fields"].get("acceptance_expiry_date", {}).get("to") == IN_30_DAYS
             for d in decisions
         ),
         decisions[:1],
@@ -574,7 +589,7 @@ def main() -> int:
     status, body = call(
         "POST",
         "/threat-models/" + models[0]["id"] + "/scenarios/" + thr4["id"] + "/accept",
-        {"acceptance_expiry": "2027-01-01", "acceptance_rationale": "accepted by the team"},
+        {"acceptance_expiry": IN_90_DAYS, "acceptance_rationale": "accepted by the team"},
         appsec,
     )
     check("local acceptance refused above Low", status == 409, status)
@@ -1333,7 +1348,7 @@ def main() -> int:
     t2 = find(trts, "TRT-002")
     _, det = call("POST", "/treatments/" + t2["id"] + "/approvals",
                   {"approval_type": "date_extension", "assigned_to": find_user(owner_id=True),
-                   "proposed_new_date": "2027-01-15"}, analyst)
+                   "proposed_new_date": IN_90_DAYS}, analyst)
     aid = (det.get("approvals") or [{}])[-1].get("id")
     check("the new request is in the response", bool(aid), det.get("approvals"))
     status, body = call("POST", "/treatments/" + t2["id"] + "/approvals/" + str(aid) + "/decide",
@@ -1362,7 +1377,7 @@ def main() -> int:
         "policy_id": pols[0]["id"], "title": "Regression: approver recorded",
         "business_justification": "Test.", "risk_statement": "Regression exception.",
         "compensating_controls": "None needed.",
-        "expiry_date": "2026-12-31"}, analyst)
+        "expiry_date": IN_90_DAYS}, analyst)
     eid = exc.get("id")
     status, body = call("PATCH", "/exceptions/" + eid, {"approved_by": find_user(ciso_id=True)}, analyst)
     check("approved_by cannot be written by PATCH", status == 422, status)
