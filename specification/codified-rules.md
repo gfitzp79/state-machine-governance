@@ -273,6 +273,13 @@ RULE USR-8: setting a password is the power to sign in as that person, so it
             follows USR-1: an Admin's password is reset only by an Admin, and
             nobody resets their own (they change it, with the current one).
             A reset or a change ends every session the account had
+RULE USR-9: after [CUSTOMISE: 5] consecutive failed sign-ins an account is
+            locked for [CUSTOMISE: 15] minutes, and the lock is audited. A
+            locked account gives the same answer to a right password as to a
+            wrong one. A reset clears it
+RULE USR-10: an installation's first Admin is created from the deployment's
+             own configuration, once, while there are no users. After that,
+             USR-1 applies
 ```
 
 **Why leaving needs a rule.** Owner fields name people, and the invariants

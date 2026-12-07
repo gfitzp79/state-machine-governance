@@ -20,7 +20,11 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     app_name: str = "State Machine Governance"
-    environment: str = "development"
+    # Production unless told otherwise. The default used to be development,
+    # where the shipped secret and the demo Admin account only warn, so a
+    # deployment that set nothing at all ran with forgeable tokens and a
+    # published password. Development is now something you opt into.
+    environment: str = "production"
 
     database_url: str = "postgresql+psycopg://grc:grc@db:5432/grc"
 
@@ -32,6 +36,17 @@ class Settings(BaseSettings):
 
     # Seeds a demo dataset on first boot. Never enable outside development.
     seed_demo_data: bool = True
+
+    # The first Admin of an empty installation (USR-10). Without the demo data
+    # there is no user at all, and creating one needs an Admin: read once, at
+    # boot, only while the users table is empty.
+    bootstrap_admin_email: str = ""
+    bootstrap_admin_password: str = ""
+
+    # USR-9: consecutive failed sign-ins before an account is locked, and for
+    # how long. Zero failures disables the lock.
+    login_max_failures: int = 5
+    login_lock_minutes: int = 15
 
     @property
     def cors_origin_list(self) -> list[str]:

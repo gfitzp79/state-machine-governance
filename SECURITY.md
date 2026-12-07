@@ -74,7 +74,8 @@ through the operational hardening a production GRC system needs.
 Before it holds real governance data:
 
 - Generate a real `JWT_SECRET`. The application refuses to start on the shipped
-  default unless `ENVIRONMENT` is explicitly set to development.
+  default unless `ENVIRONMENT` is explicitly set to development. When
+  `ENVIRONMENT` is not set at all, it is treated as production.
 - Set `SEED_DEMO_DATA=false`. The demo dataset includes a published password and
   an account holding the `Admin` role.
 - Terminate TLS in front of nginx.

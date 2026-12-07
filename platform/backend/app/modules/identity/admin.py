@@ -311,6 +311,8 @@ class UserAdmin:
         if ADMIN in target.role_names and not self.actor.has_role(ADMIN):
             raise Forbidden("USR-8: only an Admin resets the password of an Admin")
         target.password_hash = hash_password(password)
+        target.failed_logins = 0
+        target.locked_until = None
         stamp_credentials_changed(target)
         # The password itself is never written anywhere but its hash.
         self._audit(target.id, "PASSWORD_RESET", {"sessions_ended": True})

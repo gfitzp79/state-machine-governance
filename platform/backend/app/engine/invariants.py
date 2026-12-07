@@ -12,6 +12,7 @@ cannot bypass them either. Neither layer operates without the other.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -21,6 +22,8 @@ from app.core.errors import InvariantViolation
 SCHEMA = "schema"
 SERVICE = "service"
 BOTH = "both"
+
+logger = logging.getLogger("grc.engine")
 
 
 @dataclass(frozen=True)
@@ -47,8 +50,11 @@ class Invariant:
         except InvariantViolation:
             raise
         except Exception as exc:
+            logger.exception("invariant %s raised while being evaluated", self.id)
             raise InvariantViolation(
-                self.id, self.id + " could not be evaluated: " + str(exc)
+                self.id,
+                self.id + " could not be evaluated, so the write is refused. It has "
+                "been logged for the platform's operators.",
             ) from exc
         if not ok:
             raise InvariantViolation(
@@ -116,9 +122,10 @@ class InvariantRegistry:
             try:
                 ok = bool(inv.holds(entity, ctx))
                 detail = ""
-            except Exception as exc:
+            except Exception:
+                logger.exception("invariant %s raised while being reported", inv.id)
                 ok = False
-                detail = str(exc)
+                detail = "could not be evaluated"
             results.append({**inv.as_dict(), "satisfied": ok, "detail": detail})
         return results
 

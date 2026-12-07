@@ -243,8 +243,10 @@ Named `CHECK` constraints that back service-layer rules, including
 ### The time-based invariants
 
 Rules that cannot be enforced per-transaction, because nothing happens at the
-moment they become true. `POST /api/engine/jobs/run` (or the **Run scheduled
-jobs** button) executes them and reports what fired:
+moment they become true. The `scheduler` container runs them every
+`JOBS_EVERY_MINUTES` (60 by default). An Admin, CISO or GRC Engineer can also
+run them on demand with `POST /api/engine/jobs/run` or the **Run scheduled
+jobs** button, which reports what fired:
 
 - **CINV-10** expired control effectiveness auto-downgrades to CE-Unvalidated
 - **RINV-11** expired acceptances escalate; no silent expiry
@@ -252,8 +254,11 @@ jobs** button) executes them and reports what fired:
 - **CINV-5** control failures persisting past 15 business days escalate
 - Risk review SLA tracking
 
-In production these run on a scheduler. Exposing them as an endpoint makes them
-observable and testable rather than invisible background behaviour.
+Each job commits on its own, so one that fails is reported under `failed` and
+does not undo the others. A database lock keeps two runs from overlapping, and a
+run does not repeat a notice or an audit entry an earlier run already made.
+Exposing them as an endpoint as well makes them observable and testable rather
+than invisible background behaviour.
 
 ---
 
@@ -264,7 +269,7 @@ cascade and direct-SQL attempts to bypass the service layer.
 
 ```bash
 docker compose exec api python config_test.py     # 33 tests: the configuration layer
-docker compose exec api python smoke_test.py      # 347 tests: the enforcement layer
+docker compose exec api python smoke_test.py      # 357 tests: the enforcement layer
 ```
 
 `config_test.py` proves both halves of configurability: that invalid governance
@@ -289,7 +294,7 @@ Two further checks run against the schema rather than the API:
 
 ```bash
 docker compose exec api alembic check           # models and migrations agree
-docker compose exec api python upgrade_test.py  # 8 tests: an 0.1.0 database upgrades cleanly
+docker compose exec api python upgrade_test.py  # 19 tests: migrations run forward and back. DROPS THE DATABASE; development only
 ```
 
 ### Checking the code against the specification
@@ -379,12 +384,18 @@ SLAs. See [docs/CONFIGURATION.md](./docs/CONFIGURATION.md).
 
 This is a reference implementation. Before it carries real governance data:
 
-- Set `SEED_DEMO_DATA=false` and generate a real `JWT_SECRET`.
+- Set `ENVIRONMENT=production` (it is the default when unset), set
+  `SEED_DEMO_DATA=false`, and generate a real `JWT_SECRET`. The API refuses to
+  start otherwise.
+- Create the first Admin by setting `BOOTSTRAP_ADMIN_EMAIL` and
+  `BOOTSTRAP_ADMIN_PASSWORD` for the first boot. They are read once, while
+  there are no users. Sign in, change the password, and remove them.
 - Replace local password auth with your OIDC provider. `app/core/security.py` is
   the only file that changes: map group claims onto the same role list and
   everything downstream is unaffected.
 - Terminate TLS in front of nginx.
-- Run the scheduled jobs on a real scheduler rather than the endpoint.
+- Keep the `scheduler` container running, or run `python -m app.modules.jobs`
+  from your own scheduler. Without it, expiries and escalations do not happen.
 - Take the [AI tool lifecycle model](../architecture/ai-tool-lifecycle.md)
   seriously. A tool without a named owner does not advance to Build; a tool
   without prompt telemetry in the SIEM does not enter Production.
@@ -420,10 +431,17 @@ constraints and blind to three things that matter here:
 - **intent.** The generated message is whatever you typed. A governance system's
   migration history gets read by people reconstructing when a rule changed.
 
-**Upgrading from 0.1.0.** That release built its schema with `create_all` and has
-no migration history. The first boot on 0.2.0 detects this, stamps the database
-at the initial revision rather than replaying it, and carries on. Your data is
-untouched. `upgrade_test.py` exercises exactly this path.
+**Upgrading from 0.1.0.** That release built its schema with `create_all` and
+had no migrations. 0.2.0 then added four tables and about a dozen columns
+without one, so a 0.1.0 database does not match any revision and cannot be
+upgraded in place. Earlier releases stamped it as up to date and started
+against a schema that was not. The API now recognises it at boot and refuses,
+changing nothing. Start this release against an empty database and re-enter the
+records. 0.1.0 was current for two days.
+
+A database with no migration history that does match the first migration is
+stamped there and upgraded normally. `upgrade_test.py` exercises both, and runs
+every downgrade.
 
 ## Known limitations
 

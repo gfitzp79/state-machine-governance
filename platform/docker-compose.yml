@@ -29,10 +29,14 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-grc}:${POSTGRES_PASSWORD:-grc}@db:5432/${POSTGRES_DB:-grc}
       JWT_SECRET: ${JWT_SECRET:-dev-secret-change-me}
       JWT_TTL_MINUTES: ${JWT_TTL_MINUTES:-720}
-      ENVIRONMENT: ${ENVIRONMENT:-development}
+      # No default: unset means production, where the shipped secret and the
+      # demo data are refused. `cp .env.example .env` opts into development.
+      ENVIRONMENT: ${ENVIRONMENT:-production}
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
       GOVERNANCE_CONFIG: /srv/config/governance.yml
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
     volumes:
       # Your operating model. Edit and `docker compose restart api` to apply.
       - ${GOVERNANCE_CONFIG_FILE:-./config/governance.yml}:/srv/config/governance.yml:ro
@@ -44,12 +48,36 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Runs the time-based rules: acceptance and exception expiry, evidence
+  # expiry, escalations, overdue reviews. Without it they only happen when
+  # somebody presses "Run scheduled jobs". A database lock makes a second
+  # copy, or the button, wait its turn.
+  scheduler:
+    build: ./backend
+    command: ["python", "-m", "app.modules.jobs", "--every", "${JOBS_EVERY_MINUTES:-60}"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-grc}:${POSTGRES_PASSWORD:-grc}@db:5432/${POSTGRES_DB:-grc}
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-me}
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      GOVERNANCE_CONFIG: /srv/config/governance.yml
+    volumes:
+      - ${GOVERNANCE_CONFIG_FILE:-./config/governance.yml}:/srv/config/governance.yml:ro
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
   web:
     build: ./frontend
     ports:
       - "${WEB_PORT:-8080}:8080"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:

@@ -69,7 +69,7 @@ jobs:
           # without a migration is a schema the history no longer describes.
           docker compose exec -T api alembic check
 
-      - name: A v0.1.0 database upgrades without losing data
+      - name: Migrations run forward and back, and a 0.1.0 database is refused
         run: |
           # Every suite is teed because "Published counts match the code" runs at
           # the end of this job, where no container is guaranteed, and a test
