@@ -9,6 +9,11 @@ from app.core.errors import Conflict, NotFound
 from app.core.service import LifecycleService
 from app.engine import AuditTrail, cascades
 from app.engine.scoring import CE_EXPIRY_MONTHS, ScoringEngine
+from app.modules.control.invariants import (
+    ACTIVITY_OWNER_ROLES,
+    OBJECTIVE_OWNER_ROLES,
+    SURFACE_OWNER_ROLES,
+)
 from app.modules.control.machine import (
     CONTROL_ACTIVITY_MACHINE,
     CONTROL_DEPLOYMENT_MACHINE,
@@ -31,6 +36,7 @@ class ObjectiveService(LifecycleService[ControlObjective]):
     machine = CONTROL_OBJECTIVE_MACHINE
     entity_name = "control_objective"
     reference_prefix = "CTL"
+    owner_roles = OBJECTIVE_OWNER_ROLES
     taxonomy = {
         "family": "control_families",
         "control_type": "control_types",
@@ -137,7 +143,7 @@ class ObjectiveService(LifecycleService[ControlObjective]):
     def confirm_alignment(self, obj: ControlObjective, policy_id: str) -> None:
         """Closes out a PINV-7 re-alignment obligation. The control's own owner
         confirms it, or anyone who may edit controls."""
-        self.require_edit(also_user=obj.control_owner_id)
+        self.require_edit(also_user=obj.control_owner_id, entity=obj)
         from app.modules.policy.models import Policy, PolicyControlLink
 
         link = (
@@ -172,6 +178,7 @@ class ActivityService(LifecycleService[ControlActivity]):
     model = ControlActivity
     machine = CONTROL_ACTIVITY_MACHINE
     entity_name = "control_activity"
+    owner_roles = ACTIVITY_OWNER_ROLES
     taxonomy = {
         "automation_level": "automation_levels",
         "operating_frequency": "operating_frequencies",
@@ -375,6 +382,7 @@ class AssetService(LifecycleService[AttackSurface]):
     machine = CONTROL_OBJECTIVE_MACHINE  # unused; assets have no lifecycle
     entity_name = "attack_surface"
     taxonomy = {"tier": "asset_tiers"}
+    owner_roles = SURFACE_OWNER_ROLES
 
     EDITABLE = ("name", "tier", "description", "system_owner_id")
 

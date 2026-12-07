@@ -36,6 +36,9 @@ class User(Base, UUIDPrimaryKey, Timestamped):
     seniority: Mapped[str] = mapped_column(String(32), nullable=False, default="Manager")
     # Soft delete only. Hard deletion would break audit references.
     deactivated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When the password last changed, to the second. A token issued before this
+    # is refused (USR-8), so a reset ends whatever sessions the account had.
+    credentials_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     roles: Mapped[list["UserRole"]] = relationship(
         back_populates="user", cascade="all, delete-orphan", lazy="selectin"

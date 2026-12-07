@@ -472,6 +472,19 @@ permissions:
     # Asset name, tier, description and system owner. The asset's own named
     # system owner may also edit it, and any System_Owner may register one.
     asset: [Control_Analyst]
+    # Policy and standard text, type, scope, review cycle, owner and control
+    # links, while the policy is still being written (Draft, Under_Review,
+    # Under_Revision). Once approved the text is frozen: to change it, open a
+    # revision. Approval stays with the CISO, who is deliberately not here.
+    policy: [Policy_Owner]
+    # What a treatment is: title, description, owner, target date, effort and
+    # expected effect, while it is still Proposed. After that the plan is what
+    # was validated and committed to, and a new date goes through an approval.
+    # The treatment's own named owner reports progress and evidence.
+    treatment: [Risk_Analyst]
+    # Threat model scope, components, scenarios, mitigations, local acceptance
+    # and promotion. The model's own named system owner may also edit it.
+    threat_model: [AppSec_Lead, AppSec_Engineer]
 
 # ---------------------------------------------------------------------------
 # Escalation and SLA windows, in calendar days

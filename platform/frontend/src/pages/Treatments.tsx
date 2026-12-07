@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, Plus } from 'lucide-react'
 import { api, ApiError } from '../lib/api'
+import { useCanEdit } from '../lib/permissions'
 import { PageHeader } from '../components/Layout'
 import { PersonSelect } from '../components/people'
 import { Badge, Card, Field, Modal, PageLoader, Table, useToast } from '../components/ui'
 import { cx, formatDate, label } from '../lib/format'
 
 export default function Treatments() {
+  const canWrite = useCanEdit('treatment')
   const [rows, setRows] = useState<any[] | null>(null)
   const [users, setUsers] = useState<any[]>([])
   const [ref, setRef] = useState<any>(null)
@@ -30,10 +32,12 @@ export default function Treatments() {
         title="Treatments"
         description="RINV-12: nothing reaches a governance readout without GRC Engineer feasibility validation and an explicit commitment from the treatment owner. Those are two separate confirmations from two different people."
         actions={
-          <button className="btn-primary" onClick={() => setOpen(true)}>
-            <Plus className="h-4 w-4" />
-            New treatment
-          </button>
+          canWrite ? (
+            <button className="btn-primary" onClick={() => setOpen(true)}>
+              <Plus className="h-4 w-4" />
+              New treatment
+            </button>
+          ) : undefined
         }
       />
 

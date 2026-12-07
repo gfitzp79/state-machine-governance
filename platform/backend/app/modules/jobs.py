@@ -360,6 +360,7 @@ def promote_stale_threat_scenarios(
                     "risk_analyst_id": model.appsec_partner_id,
                     "tier": "Tier_3",
                 },
+                system=True,
             )
         except Exception:
             session.rollback()

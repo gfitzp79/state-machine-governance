@@ -54,7 +54,8 @@ const RESIDUAL_HELP: Record<string, string> = {
     'Configs, logs, dashboards or audit artefacts are attached and referenced. Verbal attestation is not evidence.',
   effectiveness_confirmed:
     'The Risk Analyst has independently reviewed the evidence. Self-assessment by the treatment owner does not satisfy this.',
-  governance_approved: 'An approval record exists with an approver identity and timestamp.',
+  governance_approved:
+    "Recorded by this risk's own Risk Owner, or the CISO, themselves. Nobody ticks it for them (ROLE-4).",
   drift_tracked:
     'The drift log shows the inherent-versus-residual delta across the treatment period, so degradation during treatment is visible.',
 }
@@ -318,6 +319,32 @@ export default function RiskDetail() {
       )}
 
       {tab === 'scoring' && (
+        <>
+        {risk.lifecycle_state === 'Evidence_Residual' && !risk.residual_gate?.governance_approved && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-surface-sunken px-4 py-3 text-sm">
+            <span className="text-ink-muted">
+              Governance approval of the residual (RESIDUAL.4) is recorded by the Risk Owner or the
+              CISO in person.
+            </span>
+            {risk.can_approve_residual && (
+              <button
+                id="approve-residual"
+                className="btn-primary"
+                disabled={busy === 'approve-residual'}
+                onClick={() =>
+                  run(
+                    'approve-residual',
+                    () => api.post(`/risks/${id}/residual/approve`),
+                    'Governance approval recorded',
+                    'Recorded in your name, with the time.',
+                  )
+                }
+              >
+                Record my approval
+              </button>
+            )}
+          </div>
+        )}
         <fieldset disabled={!risk.can_edit} className="grid min-w-0 gap-4 lg:grid-cols-2">
           <Card
             title="Inherent score"
@@ -370,12 +397,12 @@ export default function RiskDetail() {
                 <ConditionList
                   conditions={risk.residual_gate}
                   descriptions={RESIDUAL_HELP}
+                  derived={['governance_approved']}
                   onToggle={(key, value) => {
                     const map: Record<string, string> = {
                       mitigations_implemented: 'gate_mitigations_implemented',
                       evidence_provided: 'gate_evidence_provided',
                       effectiveness_confirmed: 'gate_effectiveness_confirmed',
-                      governance_approved: 'gate_governance_approved',
                       drift_tracked: 'gate_drift_tracked',
                     }
                     patch({ [map[key]]: value }, 'Gate condition updated')
@@ -449,6 +476,7 @@ export default function RiskDetail() {
             <CEResolution data={risk.ce_resolution} scope={risk.scope_assets ?? []} />
           </Card>
         </fieldset>
+        </>
       )}
 
       {tab === 'treatment' && (

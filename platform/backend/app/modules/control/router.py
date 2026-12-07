@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core import authz
 from app.core.governance import governance
 from app.core.security import CurrentUser, DbSession
 from app.modules.control.machine import (
@@ -172,7 +173,7 @@ def list_objectives(
     return rows
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, dependencies=[authz.editors("control")])
 def create_objective(
     payload: ObjectiveCreate, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -218,7 +219,7 @@ def get_objective(objective_id: str, session: DbSession, user: CurrentUser) -> d
     return svc.detail(svc.get(objective_id))
 
 
-@router.patch("/{objective_id}")
+@router.patch("/{objective_id}", dependencies=[authz.editors("control")])
 def update_objective(
     objective_id: str, payload: ObjectiveUpdate, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -229,7 +230,7 @@ def update_objective(
     return svc.detail(obj)
 
 
-@router.post("/{objective_id}/transition")
+@router.post("/{objective_id}/transition", dependencies=[authz.gate(CONTROL_OBJECTIVE_MACHINE)])
 def transition_objective(
     objective_id: str, payload: TransitionRequest, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -239,7 +240,7 @@ def transition_objective(
     return {"transition": result, "objective": svc.detail(obj)}
 
 
-@router.post("/{objective_id}/confirm-alignment/{policy_id}")
+@router.post("/{objective_id}/confirm-alignment/{policy_id}", dependencies=[authz.editors("control", "Control_Owner", what="confirming a control still meets a policy")])
 def confirm_alignment(
     objective_id: str, policy_id: str, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -252,7 +253,7 @@ def confirm_alignment(
 # -- activities ------------------------------------------------------------
 
 
-@router.post("/activities", status_code=201)
+@router.post("/activities", status_code=201, dependencies=[authz.editors("control")])
 def create_activity(
     payload: ActivityCreate, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -261,7 +262,7 @@ def create_activity(
     return summarise_activity(act)
 
 
-@router.patch("/activities/{activity_id}")
+@router.patch("/activities/{activity_id}", dependencies=[authz.editors("control")])
 def update_activity(
     activity_id: str, payload: ActivityUpdate, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -280,7 +281,7 @@ def activity_gates(
     return svc.gate_report(svc.get(activity_id))
 
 
-@router.post("/activities/{activity_id}/transition")
+@router.post("/activities/{activity_id}/transition", dependencies=[authz.gate(CONTROL_ACTIVITY_MACHINE)])
 def transition_activity(
     activity_id: str, payload: TransitionRequest, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -293,7 +294,7 @@ def transition_activity(
 # -- deployments -----------------------------------------------------------
 
 
-@router.post("/deployments", status_code=201)
+@router.post("/deployments", status_code=201, dependencies=[authz.editors("control")])
 def create_deployment(
     payload: DeploymentCreate, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -309,7 +310,7 @@ def get_deployment(
     return svc.detail(svc.get(deployment_id))
 
 
-@router.patch("/deployments/{deployment_id}")
+@router.patch("/deployments/{deployment_id}", dependencies=[authz.editors("control")])
 def update_deployment(
     deployment_id: str, payload: DeploymentUpdate, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -320,7 +321,7 @@ def update_deployment(
     return svc.detail(dep)
 
 
-@router.post("/deployments/{deployment_id}/ce")
+@router.post("/deployments/{deployment_id}/ce", dependencies=[authz.editors("control")])
 def assess_ce(
     deployment_id: str, payload: CEAssessment, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -330,7 +331,7 @@ def assess_ce(
     return svc.detail(dep)
 
 
-@router.post("/deployments/{deployment_id}/tests", status_code=201)
+@router.post("/deployments/{deployment_id}/tests", status_code=201, dependencies=[authz.editors("control", *DeploymentService.TESTER_ROLES, what="recording a control test result")])
 def record_test(
     deployment_id: str, payload: TestResult, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -340,7 +341,7 @@ def record_test(
     return svc.detail(dep)
 
 
-@router.post("/deployments/{deployment_id}/transition")
+@router.post("/deployments/{deployment_id}/transition", dependencies=[authz.gate(CONTROL_DEPLOYMENT_MACHINE)])
 def transition_deployment(
     deployment_id: str, payload: TransitionRequest, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -359,14 +360,14 @@ def list_assets(session: DbSession, user: CurrentUser) -> list[dict[str, Any]]:
     return [_asset_dict(a, svc) for a in sorted(svc.list(), key=lambda a: a.name)]
 
 
-@assets_router.post("", status_code=201)
+@assets_router.post("", status_code=201, dependencies=[authz.editors("asset", "System_Owner")])
 def create_asset(payload: AssetCreate, session: DbSession, user: CurrentUser) -> dict[str, Any]:
     svc = AssetService(session, user.id, user.role_names)
     asset = svc.create_asset(payload.model_dump(exclude_none=True))
     return _asset_dict(asset, svc)
 
 
-@assets_router.patch("/{asset_id}")
+@assets_router.patch("/{asset_id}", dependencies=[authz.editors("asset", "System_Owner")])
 def update_asset(
     asset_id: str, payload: AssetUpdate, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:

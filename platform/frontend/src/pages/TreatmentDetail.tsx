@@ -4,6 +4,7 @@ import { ArrowLeft, CheckCircle2, ShieldCheck } from 'lucide-react'
 import { api, ApiError, getStoredUser } from '../lib/api'
 import { PageHeader } from '../components/Layout'
 import { PersonSelect } from '../components/people'
+import { ReadOnlyNote } from '../lib/permissions'
 import { Badge, Card, Detail, Empty, Field, PageLoader, useToast } from '../components/ui'
 import { GatePanel } from '../components/governance'
 import { cx, formatDate, formatDateTime, label } from '../lib/format'
@@ -14,6 +15,7 @@ export default function TreatmentDetail() {
   const [t, setT] = useState<any>(null)
   const [users, setUsers] = useState<any[]>([])
   const [busy, setBusy] = useState<string | null>(null)
+  const [approver, setApprover] = useState<string | null>(null)
   const { push } = useToast()
 
   const load = useCallback(() => api.get<any>(`/treatments/${id}`).then(setT), [id])
@@ -94,6 +96,15 @@ export default function TreatmentDetail() {
           </>
         }
       />
+
+      {!t.can_edit && !t.can_report ? (
+        <ReadOnlyNote kind="treatment" />
+      ) : t.plan_frozen && t.can_edit ? (
+        <ReadOnlyNote
+          kind="treatment"
+          extra="This plan is what was validated and committed to, so it is frozen (TRT-6). A new deadline goes through a date extension approval."
+        />
+      ) : null}
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card
@@ -319,13 +330,23 @@ export default function TreatmentDetail() {
               <p className="text-sm text-ink-muted">
                 No approval requested. A treatment cannot reach Approved without one.
               </p>
+              <PersonSelect
+                label="Approver"
+                role="Risk_Owner,Risk_Stakeholder,CISO"
+                hint="TRT-8: decided by a risk owner, a risk stakeholder or the CISO, not the requester or the treatment owner."
+                placeholder="Choose who decides"
+                value={approver}
+                onChange={setApprover}
+                exclude={t.treatment_owner_id}
+                excludeReason="owns this treatment"
+              />
               <button
                 className="btn-ghost"
-                disabled={busy === 'approval'}
+                disabled={busy === 'approval' || !approver}
                 onClick={() =>
                   run(
                     'approval',
-                    () => api.post(`/treatments/${id}/approvals`, {}),
+                    () => api.post(`/treatments/${id}/approvals`, { assigned_to: approver }),
                     'Approval requested',
                   )
                 }

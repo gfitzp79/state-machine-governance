@@ -1,0 +1,154 @@
+"""Who may call each write route (codified-rules 2.5, PERM-6).
+
+Permission checks used to live only inside service methods, and each method had
+to remember to make one. Risk and control records were guarded; policies,
+exceptions, treatments, threat models and compliance links were not, and nothing
+noticed, because a route with no check looks exactly like a route that needs
+none. A user whose only role was Auditor could rewrite an approved policy.
+
+So the rule is stated where it cannot be forgotten. Every route that writes
+declares one guard from this module:
+
+    @router.patch("/{policy_id}", dependencies=[authz.editors("policy")])
+
+and `unguarded_routes` lists any that do not. The application refuses to start
+while that list is not empty (see `main.py`), so the default is refusal.
+
+A guard is deliberately coarse. It answers "could somebody holding these roles
+ever be allowed to do this?" and refuses everyone else before the request body
+is validated or the record is fetched. The precise rule, such as "the named
+owner of this treatment" or "not once the policy is approved", stays in the
+service, next to the record it concerns.
+"""
+
+# No `from __future__ import annotations` here: FastAPI has to see the real
+# CurrentUser type on Guard.__call__, and cannot resolve a string annotation on
+# a callable instance. It would treat `user` as a query parameter.
+from collections.abc import Iterable
+from typing import Any
+
+from fastapi import Depends
+from fastapi.routing import APIRoute
+
+from app.core.errors import Forbidden
+from app.core.security import CurrentUser
+
+WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+class Guard:
+    """One route's declared permission. Callable, so FastAPI runs it as a
+    dependency; inspectable, so the boot check and the tests can read it."""
+
+    def __init__(self, what: str, *, roles: Iterable[str] = (), edit: str | None = None,
+                 open_reason: str | None = None) -> None:
+        self.what = what
+        self._roles = tuple(roles)
+        self.edit = edit
+        self.open_reason = open_reason
+
+    @property
+    def is_open(self) -> bool:
+        return self.open_reason is not None
+
+    def allowed(self) -> tuple[str, ...]:
+        """Read at request time, so the edit lists follow config/governance.yml."""
+        roles = list(self._roles)
+        if self.edit:
+            from app.core.governance import governance
+
+            roles = list(governance.edit_permissions.get(self.edit, ())) + roles
+        return tuple(dict.fromkeys(roles))
+
+    def describe(self) -> dict[str, Any]:
+        return {"what": self.what, "open": self.is_open, "reason": self.open_reason,
+                "edit": self.edit, "roles": list(self.allowed())}
+
+    def __call__(self, user: CurrentUser) -> None:
+        if self.is_open:
+            return
+        allowed = self.allowed()
+        if any(r in user.role_names for r in allowed):
+            return
+        raise Forbidden(
+            "PERM-6: " + self.what + " requires one of: "
+            + (", ".join(allowed) or "no role (none is configured)") + ".",
+            detail={"rule": "PERM-6", "allowed": list(allowed)},
+        )
+
+
+def roles(what: str, *names: str) -> Any:
+    """A fixed list of roles."""
+    return Depends(Guard(what, roles=names))
+
+
+def editors(kind: str, *also: str, what: str | None = None) -> Any:
+    """The roles in permissions.edit.<kind>, plus `also`: roles whose holders may
+    be the one named person the service additionally admits, such as the
+    System_Owner who owns this particular asset."""
+    noun = kind.replace("_", " ")
+    article = "an " if noun[0] in "aeiou" else "a "
+    return Depends(Guard(what or "changing " + article + noun, roles=also, edit=kind))
+
+
+def gate(machine: Any, *also: str) -> Any:
+    """A lifecycle transition: anyone who could fire some gate of this machine.
+    The machine then checks the roles of the specific gate (PERM-2)."""
+    names: list[str] = []
+    for transition in machine.transitions:
+        names.extend(transition.roles)
+    return Depends(Guard("moving a " + machine.entity.replace("_", " ") + " through its lifecycle",
+                         roles=tuple(dict.fromkeys(names)) + also))
+
+
+def anyone(reason: str) -> Any:
+    """Deliberately open to every signed-in user. The reason is mandatory, and
+    the set of open routes is pinned by a test, so opening one is a decision
+    somebody reviews rather than an omission nobody sees."""
+    if not reason.strip():
+        raise ValueError("an open route must say why it is open")
+    return Depends(Guard("this action", open_reason=reason))
+
+
+def public(reason: str) -> Any:
+    """Callable without signing in: only signing in itself."""
+    return Depends(_Public(reason))
+
+
+class _Public(Guard):
+    def __init__(self, reason: str) -> None:
+        super().__init__("this action", open_reason=reason)
+
+    def __call__(self) -> None:  # type: ignore[override]
+        return None
+
+
+def guard_of(route: APIRoute) -> Guard | None:
+    for dep in route.dependencies:
+        if isinstance(dep.dependency, Guard):
+            return dep.dependency
+    return None
+
+
+def write_routes(app: Any) -> list[tuple[str, str, APIRoute]]:
+    found = []
+    for route in app.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        for method in sorted(route.methods & WRITE_METHODS):
+            found.append((method, route.path, route))
+    return found
+
+
+def unguarded_routes(app: Any) -> list[str]:
+    """Write routes that declare no guard. Empty, or the application does not start."""
+    return [m + " " + p for m, p, r in write_routes(app) if guard_of(r) is None]
+
+
+def permission_map(app: Any) -> list[dict[str, Any]]:
+    """Every write route and its declared guard, for the Engine page and the tests."""
+    rows = []
+    for method, path, route in write_routes(app):
+        guard = guard_of(route)
+        rows.append({"method": method, "path": path, **(guard.describe() if guard else {"what": None})})
+    return sorted(rows, key=lambda r: (r["path"], r["method"]))

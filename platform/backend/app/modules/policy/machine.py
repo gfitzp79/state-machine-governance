@@ -252,16 +252,43 @@ POLICY_MACHINE = StateMachine(
 # -- policy exception ------------------------------------------------------
 
 
-def _expiry_within_limit(exc: PolicyException, ctx: TransitionContext) -> bool:
-    """PE-1. Both windows come from policy.exceptions in governance.yml."""
-    days = (exc.expiry_date - date.today()).days
+def expiry_window(expiry: date) -> str | None:
+    """PE-1. Which window an expiry date falls in: "standard", "extended" (which
+    takes CISO approval), or None when it is past or beyond both. Both windows
+    come from policy.exceptions in governance.yml. The service asks the same
+    question on create and on edit, so a request cannot carry an expiry the
+    approval gate could never accept."""
+    days = (expiry - date.today()).days
     if days <= 0:
-        return False
+        return None
     if days <= governance.exception_max_days:
-        return True
+        return "standard"
     if days <= governance.exception_extended_max_days:
+        return "extended"
+    return None
+
+
+def _expiry_within_limit(exc: PolicyException, ctx: TransitionContext) -> bool:
+    """PE-1."""
+    window = expiry_window(exc.expiry_date)
+    if window == "extended":
         return ctx.has_role("CISO", "Admin")
-    return False
+    return window == "standard"
+
+
+def _decided_by_another(exc: PolicyException, ctx: TransitionContext) -> bool:
+    """PE-7: the person asking to be excused from a policy is not the person
+    who decides whether they are."""
+    return bool(ctx.actor_id) and exc.requested_by != ctx.actor_id
+
+
+PE_7 = Precondition(
+    "PE-7",
+    "Decided by someone other than the requester",
+    _decided_by_another,
+    "You requested this exception, so you cannot approve or reject it. Ask "
+    "another Policy Owner or the CISO to decide it.",
+)
 
 
 POLICY_EXCEPTION_MACHINE = StateMachine(
@@ -294,6 +321,7 @@ POLICY_EXCEPTION_MACHINE = StateMachine(
                     lambda e, c: bool(e.business_justification) and bool(e.risk_statement),
                     "Record the business justification and the risk being carried.",
                 ),
+                PE_7,
             ),
             cascades=("exception.approved",),
         ),
@@ -311,6 +339,7 @@ POLICY_EXCEPTION_MACHINE = StateMachine(
                     "Record why the exception was refused.",
                     requires_input="reason",
                 ),
+                PE_7,
             ),
         ),
         Transition(
@@ -318,6 +347,7 @@ POLICY_EXCEPTION_MACHINE = StateMachine(
             target="Expired",
             gate="GATE_EXCEPTION_EXPIRED",
             description="Expiry reached or renewal not approved. Enforces PE-5.",
+            # No roles on purpose: a person cannot fire this. The scheduled job does.
             roles=(),
             preconditions=(),
             cascades=("exception.expired",),

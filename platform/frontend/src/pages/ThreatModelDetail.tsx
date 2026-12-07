@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, ApiError, getStoredUser } from '../lib/api'
+import { ReadOnlyNote } from '../lib/permissions'
 import { PageHeader } from '../components/Layout'
 import { PersonSelect } from '../components/people'
 import { Badge, Card, Empty, Field, Modal, PageLoader, Tabs, useToast } from '../components/ui'
@@ -182,6 +183,13 @@ export default function ThreatModelDetail() {
             </ul>
           </div>
         </div>
+      )}
+
+      {!tm.can_edit && <ReadOnlyNote kind="threat_model" />}
+      {tm.signoff_stripped_reason && !tm.fully_signed_off && (
+        <p className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+          {tm.signoff_stripped_reason}
+        </p>
       )}
 
       <div className="mb-5">

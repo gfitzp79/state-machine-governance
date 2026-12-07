@@ -240,6 +240,11 @@ class ThreatScenario(Base, UUIDPrimaryKey, Timestamped):
     remediation_target_date: Mapped[date | None] = mapped_column(Date)
     acceptance_expiry: Mapped[date | None] = mapped_column(Date)
     acceptance_rationale: Mapped[str | None] = mapped_column(Text)
+    # ROLE-4: a local acceptance is an approval, so it names the person who gave
+    # it. Cleared when the scenario re-opens, because the acceptance no longer
+    # stands.
+    accepted_by: Mapped[str | None] = mapped_column(String(36))
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     promoted_risk_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("risks.id", ondelete="SET NULL")
     )

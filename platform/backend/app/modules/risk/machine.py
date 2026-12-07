@@ -140,6 +140,28 @@ def _closable_against_appetite(risk: Risk, _ctx: TransitionContext) -> bool:
 
 # -- the machine -----------------------------------------------------------
 
+# One gate, three sources. Written out as three transitions below so that a
+# count of transitions in this file matches what the engine holds.
+_PLAN_REVISED: dict = dict(
+    target="Treatment",
+    gate="GATE_TREATMENT_REVISED",
+    description=(
+        "The treatment decision is being changed after it was presented at "
+        "readout. The readout confirmation and the residual gate conditions are "
+        "withdrawn, and the readout is held again."
+    ),
+    roles=("Risk_Analyst", "GRC_Engineer", "CISO", "Admin"),
+    preconditions=(
+        Precondition(
+            "GATE_TREATMENT_REVISED.1",
+            "Reason for revising the plan recorded",
+            lambda r, c: bool(c.payload.get("reason")),
+            "Record why the treatment plan is changing.",
+            requires_input="reason",
+        ),
+    ),
+)
+
 RISK_MACHINE = StateMachine(
     entity="risk",
     state_field="lifecycle_state",
@@ -288,6 +310,14 @@ RISK_MACHINE = StateMachine(
                 ),
             ),
         ),
+        # The plan changed after the readout. Going back is a transition, with a
+        # reason, rather than an edit: the treatment decision used to be
+        # writable in any phase, so switching Mitigate to Transfer while the
+        # treatment was still running made "all treatments complete" pass, and
+        # switching to Avoid in Monitoring made a High risk closable (DEC-1).
+        Transition(source="Readout", **_PLAN_REVISED),
+        Transition(source="Evidence_Residual", **_PLAN_REVISED),
+        Transition(source="Monitoring", **_PLAN_REVISED),
         Transition(
             source="Evidence_Residual",
             target="Monitoring",
@@ -322,8 +352,9 @@ RISK_MACHINE = StateMachine(
                 Precondition(
                     "RESIDUAL.4",
                     "Governance approval documented",
-                    _residual_gate("governance_approved"),
-                    "Record the approver identity and timestamp.",
+                    lambda r, c: bool(r.gate_governance_approved and r.gate_governance_approved_by),
+                    "The risk's own Risk Owner, or the CISO, records the approval "
+                    "themselves. It is not a box somebody else ticks (ROLE-4).",
                 ),
                 Precondition(
                     "RESIDUAL.5",

@@ -63,8 +63,10 @@ def s8_acceptance(r, ctx):
     r.transition("owner", rp, "Evidence_Residual", step="Readout -> Evidence_Residual")
     r.do("analyst", "PATCH", rp, {
         "gate_mitigations_implemented": True, "gate_evidence_provided": True, "gate_effectiveness_confirmed": True,
-        "gate_governance_approved": True, "gate_drift_tracked": True,
+        "gate_drift_tracked": True,
         "evidence_ref": "Acceptance memo ACC-2026-014"}, step="Residual gate conditions recorded for an acceptance")
+    r.do("owner", "POST", rp + "/residual/approve", None,
+         step="The risk owner records governance approval (RESIDUAL.4)")
     r.note("An Accepted risk walks the same five residual conditions as a Mitigated one",
            "Mitigations implemented, effectiveness confirmed and drift tracked have no meaning for an "
            "acceptance, but the analyst must tick them to reach Monitoring.")
@@ -97,10 +99,32 @@ def s9_closure(r, ctx):
                 "reason": "Contractor programme wound down early."}, r.tokens["owner"])
     r.check("A risk above appetite does not close on a sentence (GATE_CLOSURE.3)",
             s == 409 and "GATE_CLOSURE.3" in msg(b), f"{s} {msg(b)}")
-    r.do("analyst", "POST", rp + "/treatment-decision", {
-        "treatment_strategy": "Avoid",
-        "avoidance_description": "Contractor programme wound down; console route removed."},
-        step="Analyst records that the activity was avoided")
+    avoid = {"treatment_strategy": "Avoid",
+             "avoidance_description": "Contractor programme wound down; console route removed."}
+    r.refused("analyst", "POST", rp + "/treatment-decision", avoid,
+              "Declaring it avoided from Monitoring is refused (DEC-1)", "DEC-1")
+    # The plan changed, so the risk goes back through the readout: the owner
+    # confirms the new decision and approves the evidence for it.
+    r.transition("analyst", rp, "Treatment", step="Plan revised: Monitoring -> Treatment",
+                 reason="The contractor programme was wound down; the activity has stopped.")
+    r.do("analyst", "POST", rp + "/treatment-decision", avoid,
+         step="Analyst records that the activity was avoided")
+    r.refused("owner", "POST", rp + "/transition", {"target": "Closed", "reason": "Avoided."},
+              "It cannot be closed straight from Treatment", None)
+    r.transition("analyst", rp, "Readout", step="Treatment -> Readout, with the new decision")
+    r.do("owner", "PATCH", rp, {"readout_confirmed": True, "readout_conducted_at": TODAY.isoformat() + "T10:00:00Z"},
+         step="Owner confirms the readout of the new plan")
+    r.transition("owner", rp, "Evidence_Residual", step="Readout -> Evidence_Residual")
+    r.do("analyst", "PATCH", rp, {
+        "gate_mitigations_implemented": True, "gate_evidence_provided": True, "gate_effectiveness_confirmed": True,
+        "gate_drift_tracked": True, "evidence_ref": "Decommission record DEC-2026-031"},
+        step="Evidence that the activity stopped is recorded")
+    r.do("owner", "POST", rp + "/residual/approve", None, step="Owner approves the evidence (RESIDUAL.4)")
+    r.do("analyst", "POST", rp + "/residual/unlock", None, step="Residual unlocked for the avoided risk")
+    r.do("analyst", "POST", rp + "/score/residual", {
+        "residual_impact": 3, "residual_likelihood": 4, "residual_impact_rationale": "Unchanged; the activity is gone.",
+        "residual_likelihood_rationale": "Not reduced by a control."}, step="Residual recorded")
+    r.transition("analyst", rp, "Monitoring", step="Evidence_Residual -> Monitoring, avoided")
     risk = r.get("analyst", rp)
     s, b = call("POST", rp + "/transition", {"target": "Closed",
                 "reason": "Contractor programme wound down early."}, r.tokens["owner"])
@@ -191,7 +215,7 @@ def s11_policy_deprecation(r, ctx):
                 r.tokens["ciso"])
     r.note("Deprecation with a High-inherent risk linked whose treatment is Complete", f"{s} {msg(b)}")
     if s != 200:
-        r.do("ciso", "PATCH", pp, {"change_summary": "Controls re-mapped to POL-001 within 60 days."},
+        r.do("policy", "PATCH", pp, {"change_summary": "Controls re-mapped to POL-001 within 60 days."},
              step="Re-mapping plan recorded (PC-2)")
         s, b = call("POST", pp + "/transition", {"target": "Deprecated", "reason": "Merged."}, r.tokens["ciso"])
         r.note("Deprecation after the plan", f"{s} {msg(b)}")

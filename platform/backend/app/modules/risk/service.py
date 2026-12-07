@@ -7,7 +7,7 @@ write when the state machine says the fields are not open.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any
 
 from app.core.errors import Conflict, DomainError, Forbidden, NotFound
@@ -16,6 +16,7 @@ from app.core.service import LifecycleService
 from app.engine import AuditTrail
 from app.engine.scoring import ScoringEngine
 from app.modules.control.models import ControlObjective
+from app.modules.risk.invariants import OWNER_ROLES
 from app.modules.risk.machine import RISK_MACHINE
 from app.modules.risk.models import (
     PHASE_NUMBERS,
@@ -36,6 +37,7 @@ class RiskService(LifecycleService[Risk]):
     entity_name = "risk"
     reference_prefix = "RISK"
     taxonomy = {"tier": "risk_tiers", "intake_source": "intake_sources"}
+    owner_roles = OWNER_ROLES
 
     # -- creation ---------------------------------------------------------
 
@@ -76,16 +78,71 @@ class RiskService(LifecycleService[Risk]):
                 "RINV-6: the readout is confirmed by this risk's own Risk Owner",
                 detail={"rule": "RINV-6", "risk_owner_id": risk.risk_owner_id},
             )
+        self.require_open(risk)
         if len(readout) < len(changes):
-            self.require_edit()
+            self.require_edit(entity=risk)
+        new_owner = changes.get("risk_owner_id")
+        if new_owner and new_owner != risk.risk_owner_id:
+            # SEP-2 was checked when a treatment was linked and nowhere else,
+            # so naming the treatment's owner as Risk Owner afterwards got
+            # round it.
+            for link in risk.treatment_links:
+                treatment = self.session.get(Treatment, link.treatment_id)
+                if treatment is not None and treatment.treatment_owner_id == new_owner:
+                    raise Conflict(
+                        "SEP-2: the Risk Owner cannot also own the treatment. "
+                        + treatment.reference + " is owned by this person: name a "
+                        "different Risk Owner.",
+                        detail={"rule": "SEP-2", "treatment": treatment.reference},
+                    )
         return self.apply(risk, changes)
+
+    def approve_residual(self, risk: Risk) -> Risk:
+        """RESIDUAL.4: governance approval, recorded by the person giving it.
+
+        It used to be a box the analyst ticked, alongside the four conditions
+        that really are the analyst's to confirm. An approval somebody else
+        ticks on your behalf is an attestation about you (ROLE-4), so this one
+        is recorded by the risk's own owner, or by the CISO, with a name and a
+        time.
+        """
+        self.require_open(risk)
+        if self.actor_id != risk.risk_owner_id and not any(
+            r in self.actor_roles for r in ("CISO", "Admin")
+        ):
+            raise Forbidden(
+                "RESIDUAL.4: governance approval of the residual is recorded by this "
+                "risk's own Risk Owner, or by the CISO.",
+                detail={"rule": "RESIDUAL.4", "risk_owner_id": risk.risk_owner_id},
+            )
+        if risk.lifecycle_state != "Evidence_Residual":
+            raise Conflict(
+                "RESIDUAL.4: the residual is approved in Evidence_Residual, once the "
+                "evidence is in. " + risk.reference + " is in "
+                + risk.lifecycle_state.replace("_", " ") + "."
+            )
+        risk.gate_governance_approved = True
+        risk.gate_governance_approved_by = self.actor_id
+        risk.gate_governance_approved_at = datetime.now(timezone.utc)
+        self.session.flush()
+        self.enforce(risk)
+        AuditTrail.record(
+            self.session,
+            actor_id=self.actor_id,
+            entity_type="risk",
+            entity_id=risk.id,
+            action="RESIDUAL_APPROVED",
+            changed_fields={"rule": "RESIDUAL.4"},
+        )
+        self.session.commit()
+        return risk
 
     # -- scoring ----------------------------------------------------------
 
     def score_inherent(self, risk: Risk, impact: int, likelihood: int, **fields: Any) -> Risk:
         """RINV-8: refused before the preconditions gate has passed.
         OUT-5: refused once the risk has left Phase 3."""
-        self.require_edit()
+        self.require_edit(entity=risk)
         if risk.phase_number < PHASE_NUMBERS["Scoring"]:
             raise Conflict(
                 "RINV-8: scoring cannot begin until the Phase 2 preconditions gate has passed"
@@ -124,7 +181,7 @@ class RiskService(LifecycleService[Risk]):
     def score_residual(self, risk: Risk, impact: int, likelihood: int, **fields: Any) -> Risk:
         """RINV-1: refused while the residual lock is on. The lock is released only
         by the Phase 6 gate, and re-applied by any control cascade."""
-        self.require_edit()
+        self.require_edit(entity=risk)
         if risk.residual_score_locked:
             raise Conflict(
                 "RINV-1: residual scores are locked. All five conditions of "
@@ -174,7 +231,7 @@ class RiskService(LifecycleService[Risk]):
 
     def link_asset(self, risk: Risk, attack_surface_id: str) -> Risk:
         """Name an asset this risk concerns. Narrows the CE filter (RINV-14)."""
-        self.require_edit()
+        self.require_edit(entity=risk)
         from app.modules.control.models import AttackSurface
         from app.modules.risk.models import RiskAssetLink
 
@@ -210,7 +267,7 @@ class RiskService(LifecycleService[Risk]):
         a residual reduction that only the removed asset's control justified is
         refused, and the whole operation rolls back.
         """
-        self.require_edit()
+        self.require_edit(entity=risk)
         from app.modules.risk.models import RiskAssetLink
 
         link = next(
@@ -238,6 +295,22 @@ class RiskService(LifecycleService[Risk]):
 
     def set_treatment_decision(self, risk: Risk, data: dict[str, Any]) -> Risk:
         strategy = data.get("treatment_strategy")
+        self.require_open(risk)
+        # DEC-1: the decision is made in the Treatment phase and nowhere else.
+        # It is what the readout presents and the owner confirms, and the
+        # gates after it (RESIDUAL.1, GATE_CLOSURE.3) read it. While it could
+        # be rewritten in any phase, both gates could be passed by changing it.
+        if risk.lifecycle_state != "Treatment":
+            if risk.lifecycle_state in ("Readout", "Evidence_Residual", "Monitoring"):
+                how = "Send the risk back to Treatment (GATE_TREATMENT_REVISED) to change it."
+            else:
+                how = "It is made once the risk reaches the Treatment phase."
+            raise Conflict(
+                "DEC-1: the treatment decision is made in the Treatment phase. "
+                + risk.reference + " is in " + risk.lifecycle_state.replace("_", " ")
+                + ". " + how,
+                detail={"rule": "DEC-1", "state": risk.lifecycle_state},
+            )
         # An acceptance is an approval (ROLE-4): the approver records it, and
         # the seniority rule below decides who may. Every other decision is an
         # edit to the risk (PERM-1).
@@ -246,7 +319,7 @@ class RiskService(LifecycleService[Risk]):
 
             self.require_role("Risk_Owner", "Risk_Stakeholder", "CISO", *_g.edit_permissions["risk"])
         else:
-            self.require_edit()
+            self.require_edit(entity=risk)
         rating = risk.inherent_rating
 
         if strategy == "Accept":
@@ -352,7 +425,7 @@ class RiskService(LifecycleService[Risk]):
     # -- links ------------------------------------------------------------
 
     def link_control(self, risk: Risk, objective_id: str) -> RiskControlLink:
-        self.require_edit()
+        self.require_edit(entity=risk)
         objective = self.session.get(ControlObjective, objective_id)
         if objective is None:
             raise NotFound("control objective " + objective_id + " not found")
@@ -392,11 +465,17 @@ class RiskService(LifecycleService[Risk]):
         return link
 
     def unlink_control(self, risk: Risk, link_id: str) -> None:
-        self.require_edit()
+        self.require_edit(entity=risk)
         link = self.session.get(RiskControlLink, link_id)
         if link is None or link.risk_id != risk.id:
             raise NotFound("link not found on this risk")
         self.session.delete(link)
+        # Removing a control can remove what justified the residual (RINV-9).
+        # This used to commit without checking, leaving a risk that reported a
+        # reduction nothing supported and then refused every later write.
+        self.session.flush()
+        self.session.refresh(risk)
+        self.enforce(risk)
         AuditTrail.record(
             self.session,
             actor_id=self.actor_id,
@@ -409,7 +488,7 @@ class RiskService(LifecycleService[Risk]):
         self.session.refresh(risk)
 
     def link_treatment(self, risk: Risk, treatment_id: str, is_primary: bool = False):
-        self.require_edit()
+        self.require_edit(entity=risk)
         treatment = self.session.get(Treatment, treatment_id)
         if treatment is None:
             raise NotFound("treatment " + treatment_id + " not found")
@@ -435,7 +514,7 @@ class RiskService(LifecycleService[Risk]):
         return link
 
     def link_policy(self, risk: Risk, policy_id: str):
-        self.require_edit()
+        self.require_edit(entity=risk)
         existing = (
             self.session.query(RiskPolicyLink)
             .filter(RiskPolicyLink.risk_id == risk.id, RiskPolicyLink.policy_id == policy_id)
@@ -467,6 +546,14 @@ class RiskService(LifecycleService[Risk]):
         if result.gate == "GATE_RESIDUAL_VALIDATED":
             entity.residual_score_locked = False
         evaluation = result.as_dict()
+        if result.gate == "GATE_TREATMENT_REVISED":
+            # What the owner confirmed, and what the analyst and approver
+            # attested about the evidence, all concerned the previous plan.
+            entity.readout_confirmed = False
+            entity.readout_conducted_at = None
+            entity.residual_score_locked = True
+            self._clear_residual_gate(entity)
+            evaluation["plan_revised"] = {"reason": payload.get("reason")}
         if result.gate in ("GATE_REASSESSMENT", "GATE_REOPEN"):
             evaluation["prior_cycle"] = self._open_new_cycle(entity)
         if result.gate == "GATE_CLOSURE":
@@ -501,6 +588,15 @@ class RiskService(LifecycleService[Risk]):
             },
         }
         risk.reassessment_count += 1
+        # An acceptance replaced before it lapsed is still a renewal. Only the
+        # expiry job used to count, so re-accepting early rolled an exposure
+        # forward indefinitely without ever reaching the cap.
+        if (
+            risk.treatment_strategy == "Accept"
+            and risk.acceptance_expiry_date is not None
+            and risk.acceptance_expiry_date >= date.today()
+        ):
+            risk.acceptance_reassessment_count += 1
         # The treatment decision belongs to the cycle that made it. Carrying an
         # acceptance into a new cycle carried its expiry too: a closed risk with
         # a lapsed acceptance could not be reopened, because RINV-11 found an
@@ -515,14 +611,20 @@ class RiskService(LifecycleService[Risk]):
         risk.control_framework_mapping = None
         risk.inherent_locked = False
         risk.residual_score_locked = True
+        self._clear_residual_gate(risk)
+        risk.readout_confirmed = False
+        risk.readout_conducted_at = None
+        return prior
+
+    @staticmethod
+    def _clear_residual_gate(risk: Risk) -> None:
         risk.gate_mitigations_implemented = False
         risk.gate_evidence_provided = False
         risk.gate_effectiveness_confirmed = False
         risk.gate_governance_approved = False
+        risk.gate_governance_approved_by = None
+        risk.gate_governance_approved_at = None
         risk.gate_drift_tracked = False
-        risk.readout_confirmed = False
-        risk.readout_conducted_at = None
-        return prior
 
     def release_residual_lock(self, risk: Risk) -> Risk:
         """Explicit unlock once the residual gate's conditions hold, without
@@ -537,7 +639,7 @@ class RiskService(LifecycleService[Risk]):
         would have refused the same risk because no treatment was complete.
         Two doors to one score have to check the same things.
         """
-        self.require_edit()
+        self.require_edit(entity=risk)
         if risk.lifecycle_state != "Evidence_Residual":
             raise Conflict("RINV-1: the residual is unlocked only in Evidence_Residual")
         transition = RISK_MACHINE.lookup("Evidence_Residual", "Monitoring")
@@ -632,7 +734,16 @@ class RiskService(LifecycleService[Risk]):
             "readout_conducted_at": risk.readout_conducted_at,
             "readout_adjustment_rationale": risk.readout_adjustment_rationale,
             # PERM-1, so the interface can disable what the API would refuse.
-            "can_edit": self.can_edit(),
+            "can_edit": self.can_edit() and risk.lifecycle_state != "Closed",
+            "governance_approved_by": risk.gate_governance_approved_by,
+            "governance_approved_at": risk.gate_governance_approved_at,
+            "can_approve_residual": (
+                risk.lifecycle_state == "Evidence_Residual"
+                and (
+                    self.actor_id == risk.risk_owner_id
+                    or any(r in self.actor_roles for r in ("CISO", "Admin"))
+                )
+            ),
             "scope_assets": [
                 {"id": l.attack_surface_id, "name": getattr(l.surface, "name", None)}
                 for l in risk.asset_links

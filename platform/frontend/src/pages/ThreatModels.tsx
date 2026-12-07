@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, Plus, ShieldCheck } from 'lucide-react'
 import { api, ApiError } from '../lib/api'
+import { useCanEdit } from '../lib/permissions'
 import { PageHeader } from '../components/Layout'
 import { PersonSelect } from '../components/people'
 import { Badge, Card, Field, Modal, PageLoader, Table, useToast } from '../components/ui'
 import { cx, formatDate, label } from '../lib/format'
 
 export default function ThreatModels() {
+  const canWrite = useCanEdit('threat_model')
   const [rows, setRows] = useState<any[] | null>(null)
   const [assets, setAssets] = useState<any[]>([])
   const [open, setOpen] = useState(false)
@@ -28,10 +30,12 @@ export default function ThreatModels() {
         title="Threat models"
         description="STRIDE threat models bound bidirectionally to GRC state. A scenario is only Mitigated while the control mitigating it is genuinely operating (TINV-4); when that control fails, the scenario re-opens and the model loses its sign-off."
         actions={
-          <button className="btn-primary" onClick={() => setOpen(true)}>
-            <Plus className="h-4 w-4" />
-            New threat model
-          </button>
+          canWrite ? (
+            <button className="btn-primary" onClick={() => setOpen(true)}>
+              <Plus className="h-4 w-4" />
+              New threat model
+            </button>
+          ) : undefined
         }
       />
 

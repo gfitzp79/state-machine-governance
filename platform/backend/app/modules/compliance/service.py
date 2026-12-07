@@ -14,12 +14,12 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.core.errors import Conflict, NotFound
+from app.core.errors import Conflict, Forbidden, NotFound
 from app.core.governance import governance
 from app.core.model_base import utcnow
 from app.core.service import LifecycleService
 from app.engine import AuditTrail
-from app.modules.compliance.machine import REQUIREMENT_ASSESSMENT_MACHINE
+from app.modules.compliance.machine import APPROVER, ASSESSOR, REQUIREMENT_ASSESSMENT_MACHINE
 from app.modules.compliance.models import (
     ComplianceFramework,
     ComplianceRequirement,
@@ -55,7 +55,19 @@ class ComplianceService(LifecycleService[RequirementAssessment]):
             raise NotFound("framework " + framework_id + " not found")
         return f
 
+    def _require(self, roles: tuple[str, ...], what: str) -> None:
+        """PERM-6, repeated here so the rule holds for any caller of the service
+        and not only for requests that came through the router's guard."""
+        if not any(r in self.actor_roles for r in roles):
+            raise Forbidden(
+                "PERM-6: " + what + " requires one of: " + ", ".join(roles) + ".",
+                detail={"rule": "PERM-6", "allowed": list(roles)},
+            )
+
     def set_adoption(self, framework_id: str, adopted: bool) -> ComplianceFramework:
+        # Dropping a framework removes it from the posture and blocks its
+        # assessments (AINV-8). That is an approver's decision; it was anyone's.
+        self._require(APPROVER, "adopting or dropping a framework")
         f = self.framework(framework_id)
         before = f.adopted
         f.adopted = adopted
@@ -97,6 +109,19 @@ class ComplianceService(LifecycleService[RequirementAssessment]):
 
     def assess(self, requirement_id: str, target: str, **payload: Any) -> dict[str, Any]:
         assessment = self.assessment_for(requirement_id)
+        owner_id = payload.get("owner_id")
+        if owner_id is not None and owner_id != assessment.owner_id:
+            from app.modules.identity.models import User
+
+            owner = self.session.get(User, owner_id)
+            if owner is None:
+                raise NotFound("requirement owner " + str(owner_id) + " not found")
+            if not owner.is_active:
+                raise Conflict(
+                    "USR-4: " + owner.full_name + " is deactivated and cannot be named "
+                    "as requirement owner.",
+                    detail={"rule": "USR-4", "field": "owner_id"},
+                )
         # Carry the decision onto the record before the gate reads it, so the
         # rationale a precondition demands is the one that gets stored.
         for field in ("rationale", "owner_id", "compensating_expiry"):
@@ -118,6 +143,7 @@ class ComplianceService(LifecycleService[RequirementAssessment]):
         coverage_level: str = "Full",
         rationale: str | None = None,
     ) -> ControlRequirementLink:
+        self._require(ASSESSOR, "asserting which controls cover a requirement")
         requirement = self.session.get(ComplianceRequirement, requirement_id)
         if requirement is None:
             raise NotFound("requirement " + requirement_id + " not found")
@@ -175,6 +201,7 @@ class ComplianceService(LifecycleService[RequirementAssessment]):
         return link
 
     def set_coverage_level(self, link_id: str, coverage_level: str) -> ControlRequirementLink:
+        self._require(ASSESSOR, "asserting which controls cover a requirement")
         link = self.session.get(ControlRequirementLink, link_id)
         if link is None:
             raise NotFound("link " + link_id + " not found")
@@ -202,6 +229,10 @@ class ComplianceService(LifecycleService[RequirementAssessment]):
         return link
 
     def unlink_control(self, link_id: str) -> None:
+        # Removing the last satisfying link sends a Covered requirement to Gap
+        # as a system transition, with no role check of its own. So the role
+        # check has to be here.
+        self._require(ASSESSOR, "asserting which controls cover a requirement")
         link = self.session.get(ControlRequirementLink, link_id)
         if link is None:
             raise NotFound("link " + link_id + " not found")
@@ -252,6 +283,16 @@ class ComplianceService(LifecycleService[RequirementAssessment]):
         asset = self.session.get(AttackSurface, asset_id)
         if asset is None:
             raise NotFound("asset " + asset_id + " not found")
+        # The same rule as every other field on an asset (PERM-1). This door
+        # used to be open to anyone, which let scope be cleared around it.
+        allowed = governance.edit_permissions.get("asset", ())
+        if not any(r in self.actor_roles for r in allowed) and self.actor_id != asset.system_owner_id:
+            raise Forbidden(
+                "PERM-1: changing an asset requires one of: "
+                + (", ".join(allowed) or "no role (none is configured)")
+                + ", or being the asset's own system owner.",
+                detail={"rule": "PERM-1", "record": "asset", "allowed": list(allowed)},
+            )
 
         known = {f.framework_id for f in self.frameworks()}
         unknown = [s for s in scopes if s not in known]

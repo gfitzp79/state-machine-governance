@@ -32,6 +32,14 @@ TREATMENT_TYPES = TREATMENT_STRATEGIES
 LOE_BANDS = governance.loe_bands
 CHECKIN_FREQUENCIES = governance.checkin_frequencies
 
+# The kinds of approval request the code understands (TRT-8). The first is the
+# one GATE_TREATMENT_APPROVED waits for; the second moves the target date and
+# does nothing else. Anything else is refused, because an approval of a kind
+# nothing reads is a decision with no meaning that still looks like one.
+TREATMENT_APPROVAL = "treatment_approval"
+DATE_EXTENSION = "date_extension"
+APPROVAL_TYPES = (TREATMENT_APPROVAL, DATE_EXTENSION)
+
 
 class Treatment(Base, UUIDPrimaryKey, Timestamped):
     __tablename__ = "treatments"

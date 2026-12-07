@@ -14,6 +14,7 @@ run against a freshly seeded database. It refuses to start otherwise.
 from __future__ import annotations
 
 import json
+import secrets
 import sys
 from datetime import date, timedelta
 import urllib.error
@@ -21,6 +22,12 @@ import urllib.request
 
 BASE = "http://localhost:8000/api"
 PASSWORD = "changeme123"
+
+
+def new_password():
+    """A random password for an account this run creates. Nothing about these
+    accounts needs to be known in advance, so nothing is written down."""
+    return secrets.token_urlsafe(12)
 
 
 def days_from_now(days):
@@ -62,6 +69,19 @@ def login(email):
     status, body = call("POST", "/auth/login", {"email": email, "password": PASSWORD})
     assert status == 200, (email, status, body)
     return body["token"]
+
+
+def sql(statement, **params):
+    """Put a record into a state directly, for a test that is about what
+    happens next rather than about how it got there. The business-scenario
+    harness is where records reach their states the long way round."""
+    from sqlalchemy import text
+
+    from app.core.db import SessionLocal
+
+    with SessionLocal() as session:
+        session.execute(text(statement), params)
+        session.commit()
 
 
 def check(name, condition, detail=""):
@@ -106,6 +126,9 @@ def main() -> int:
     control_analyst = login("controlanalyst@example.com")
     appsec = login("appsec@example.com")
     grc = login("grc@example.com")
+    # Policies are written by the Policy Owner (PERM-1). The CISO approves them
+    # and, on purpose, does not edit them.
+    policy_editor = login("policy@example.com")
 
     section("Seed integrity")
     _, risks = call("GET", "/risks", token=analyst)
@@ -174,6 +197,31 @@ def main() -> int:
     _, all_users = call("GET", "/users", token=ciso)
     vp = next(u for u in all_users if u["seniority"] == "VP")
     manager = next(u for u in all_users if u["seniority"] == "Manager")
+
+    section("DEC-1: the treatment decision is made in the Treatment phase")
+    # RISK-002 is past its readout. The decision used to be writable in any
+    # phase, which let "all treatments complete" be passed by switching
+    # Mitigate to Transfer while the treatment was still running.
+    _, before_switch = call("GET", "/risks/" + risk2["id"] + "/gates", token=analyst)
+    status, body = call(
+        "POST", "/risks/" + risk2["id"] + "/treatment-decision",
+        {"treatment_strategy": "Transfer", "transfer_description": "insured"}, analyst,
+    )
+    check("switching strategy after the readout is refused", status == 409, status)
+    check("the refusal names DEC-1 and the way back",
+          "DEC-1" in str(body.get("message")) and "GATE_TREATMENT_REVISED" in str(body.get("message")),
+          body.get("message"))
+    status, body = call("POST", "/risks/" + risk2["id"] + "/transition", {"target": "Treatment"}, analyst)
+    check("sending the risk back needs a reason", status == 409, (status, body.get("message")))
+    status, body = call(
+        "POST", "/risks/" + risk2["id"] + "/transition",
+        {"target": "Treatment", "reason": "The owner wants to accept rather than finish TRT-002."}, analyst,
+    )
+    check("with a reason, the risk returns to Treatment", status == 200, (status, body.get("message")))
+    _, revised = call("GET", "/risks/" + risk2["id"], token=analyst)
+    check("the readout confirmation is withdrawn", revised.get("readout_confirmed") is False,
+          revised.get("readout_confirmed"))
+    check("the residual is locked again", revised.get("residual_score_locked") is True)
 
     # RISK-002 is Moderate, which the shipped config requires a VP or above to accept.
     # The approver records the acceptance themselves: the analyst is a Manager.
@@ -260,6 +308,9 @@ def main() -> int:
         {"treatment_strategy": "Mitigate", "control_framework_mapping": "ISO 27001 A.8.15"},
         analyst,
     )
+    # And back where the seed had it, for the residual-gate checks below.
+    sql("UPDATE risks SET lifecycle_state = 'Evidence_Residual', phase = 6, "
+        "readout_confirmed = true, readout_conducted_at = now() WHERE id = :id", id=risk2["id"])
 
     section("Configured taxonomy is enforced at the service layer")
     status, body = call(
@@ -438,7 +489,7 @@ def main() -> int:
     _, pols = call("GET", "/policies", token=analyst)
     status, body = call(
         "PATCH", "/policies/" + pols[0]["id"],
-        {"policy_owner_id": person["Tomas Lindqvist"]["id"]}, ciso,
+        {"policy_owner_id": person["Tomas Lindqvist"]["id"]}, policy_editor,
     )
     check("PINV-10 refuses a non Policy_Owner", status == 422,
           (status, body.get("invariant")))
@@ -447,7 +498,7 @@ def main() -> int:
     status, body = call(
         "POST", "/risks/" + risk4["id"] + "/transition", {"target": "Treatment"}, control_owner
     )
-    check("control owner cannot advance a risk", status == 409, status)
+    check("control owner cannot advance a risk", status == 403, status)
 
     section("CE resolution is traceable")
     status, ce = call("GET", "/risks/" + risk1["id"] + "/ce-resolution", token=analyst)
@@ -806,10 +857,17 @@ def main() -> int:
     _, policies = call("GET", "/policies", token=analyst)
     pol2 = find(policies, "POL-002")
     _, pol2_detail = call("GET", "/policies/" + pol2["id"], token=analyst)
-    while len(pol2_detail["controls"]) > 1:
+    status, body = call(
+        "DELETE", "/policies/" + pol2["id"] + "/controls/" + pol2_detail["controls"][0]["link_id"],
+        token=ciso,
+    )
+    check("the CISO approves policies and does not edit them (PERM-6)", status == 403, status)
+    # Bounded: this was a while loop, and it span forever the day the call
+    # inside it began to be refused.
+    for _ in range(len(pol2_detail["controls"]) - 1):
         link = pol2_detail["controls"][0]
         status, body = call(
-            "DELETE", "/policies/" + pol2["id"] + "/controls/" + link["link_id"], token=ciso
+            "DELETE", "/policies/" + pol2["id"] + "/controls/" + link["link_id"], token=policy_editor
         )
         check("surplus link removed cleanly", status == 200, (status, body))
         _, pol2_detail = call("GET", "/policies/" + pol2["id"], token=analyst)
@@ -820,7 +878,7 @@ def main() -> int:
     status, body = call(
         "DELETE",
         "/policies/" + pol2["id"] + "/controls/" + pol2_detail["controls"][0]["link_id"],
-        token=ciso,
+        token=policy_editor,
     )
     check("removing the last control refused", status == 409, status)
     check("refusal names PINV-1", "PINV-1" in str(body.get("message", "")), body.get("message"))
@@ -841,7 +899,7 @@ def main() -> int:
     status, body = call("POST", "/treatments/" + trt3["id"] + "/validate", {"notes": "feasible"}, ciso)
     check("GRC validation recorded", status == 200, (status, body.get("message")))
     status, body = call("POST", "/treatments/" + trt3["id"] + "/commit", {}, ciso)
-    check("commitment refused from a non-owner", status == 409, status)
+    check("commitment refused from a non-owner", status == 403, status)
 
     section("Immutability is enforced at the database layer")
     from sqlalchemy import text
@@ -1291,10 +1349,24 @@ def main() -> int:
                         {"target": "Closed", "reason": "We are comfortable with it."}, owner)
     check("closing RISK-001 at 15 High is refused", status == 409 and "GATE_CLOSURE.3" in str(body),
           (status, body.get("message")))
-    status, body = call("POST", "/risks/" + r1["id"] + "/treatment-decision", {
-        "treatment_strategy": "Avoid",
-        "avoidance_description": "Legacy service accounts decommissioned; the path no longer exists."}, analyst)
-    check("the analyst records that the activity was avoided", status == 200, (status, body.get("message")))
+    avoid = {"treatment_strategy": "Avoid",
+             "avoidance_description": "Legacy service accounts decommissioned; the path no longer exists."}
+    status, body = call("POST", "/risks/" + r1["id"] + "/treatment-decision", avoid, analyst)
+    check("nor by declaring it avoided from Monitoring (DEC-1)",
+          status == 409 and "DEC-1" in str(body.get("message")), (status, body.get("message")))
+    status, body = call("POST", "/risks/" + r1["id"] + "/transition",
+                        {"target": "Treatment", "reason": "The legacy path was removed, not mitigated."}, analyst)
+    check("the plan is revised through a transition, with a reason", status == 200, (status, body.get("message")))
+    status, body = call("POST", "/risks/" + r1["id"] + "/treatment-decision", avoid, analyst)
+    check("in Treatment, the analyst records that the activity was avoided", status == 200,
+          (status, body.get("message")))
+    status, body = call("POST", "/risks/" + r1["id"] + "/transition",
+                        {"target": "Closed", "reason": "Avoided."}, owner)
+    check("and it still cannot be closed from there: the readout comes first", status == 409, status)
+    # The readout, evidence and approval that follow are walked in the scenario
+    # harness. Here the risk is placed back in Monitoring to test closing itself.
+    sql("UPDATE risks SET lifecycle_state = 'Monitoring', phase = 7, readout_confirmed = true, "
+        "readout_conducted_at = now() WHERE id = :id", id=r1["id"])
 
     section("A risk closes with the reason given, and reopens into a new cycle")
     status, body = call("POST", "/risks/" + r1["id"] + "/transition",
@@ -1353,7 +1425,7 @@ def main() -> int:
     check("the new request is in the response", bool(aid), det.get("approvals"))
     status, body = call("POST", "/treatments/" + t2["id"] + "/approvals/" + str(aid) + "/decide",
                         {"decision": "Approved"}, delivery)
-    check("the treatment owner cannot approve their own extension", status == 409, (status, body.get("message")))
+    check("the treatment owner cannot approve their own extension", status == 403, (status, body.get("message")))
     t3 = find(trts, "TRT-003")
     status, body = call("POST", "/treatments/" + t3["id"] + "/approvals/" + str(aid) + "/decide",
                         {"decision": "Approved"}, owner)
@@ -1371,7 +1443,7 @@ def main() -> int:
     if draft:
         status, body = call("POST", "/policies/" + draft["id"] + "/approve",
                             {"approver_id": find_user(ciso_id=True)}, policy_owner)
-        check("the policy owner cannot put the CISO's name on an approval", status == 409, status)
+        check("the policy owner cannot put the CISO's name on an approval", status == 403, status)
 
     status, exc = call("POST", "/exceptions", {
         "policy_id": pols[0]["id"], "title": "Regression: approver recorded",
@@ -1426,7 +1498,7 @@ def main() -> int:
     sysowner = login("sysowner@example.com")
     r5 = find(risks_now, "RISK-005")
     status, body = call("PATCH", "/risks/" + r5["id"], {"tier_rationale": "edited by the CISO"}, ciso)
-    check("the CISO cannot edit a risk's content", status == 403 and "PERM-1" in str(body.get("message")),
+    check("the CISO cannot edit a risk's content", status == 403 and "PERM-6" in str(body.get("message")),
           (status, body.get("message")))
     status, body = call("POST", "/risks/" + r5["id"] + "/controls", {"id": ctl1["id"]}, control_owner)
     check("a control owner cannot link controls to a risk", status == 403, status)
@@ -1485,7 +1557,7 @@ def main() -> int:
          {"result": "Pass", "evidence_ref": "RETEST-1", "notes": "retest after repair"}, control_analyst)
     status, body = call("POST", "/control-reviews/" + rid_review + "/transition",
                         {"target": "Completed"}, control_owner)
-    check("the control owner cannot complete the review", status == 409, status)
+    check("the control owner cannot complete the review", status == 403, status)
     status, body = call("POST", "/control-reviews/" + rid_review + "/transition",
                         {"target": "Completed"}, control_analyst)
     check("the Control Analyst completes it after a passing retest", status == 200,
@@ -1584,7 +1656,7 @@ def main() -> int:
     _, admin_me = call("GET", "/auth/me", token=admin)
     status, body = call("POST", "/users", {"email": "x@example.com", "full_name": "Nope",
                                            "password": "longenough1", "roles": []}, analyst)
-    check("USR-1: an analyst cannot create users", status == 403 and "USR-1" in body.get("message", ""),
+    check("USR-1: an analyst cannot create users", status == 403 and "PERM-6" in body.get("message", ""),
           (status, body))
     check("a permission refusal is not a sign-out (code forbidden, not not_authenticated)",
           body.get("code") == "forbidden", body.get("code"))
@@ -1698,6 +1770,318 @@ def main() -> int:
     status, body = call("DELETE", "/users/" + admin_me["id"], token=admin)
     check("USR-2: nobody deletes their own account", status == 403 and "USR-2" in body.get("message", ""),
           (status, body))
+
+    find_user()
+    section("PERM-6: every write route declares who may call it, and the default is refusal")
+    admin = login("admin@example.com")
+    _, perms = call("GET", "/engine/permissions", token=analyst)
+    _, spec = call("GET", "/openapi.json", token=analyst)
+    documented = sorted(
+        (m.upper(), path) for path, ops in spec.get("paths", {}).items()
+        for m in ops if m.upper() in ("POST", "PUT", "PATCH", "DELETE")
+    )
+    check("every write route the API documents has a declared permission",
+          documented == sorted((p["method"], p["path"]) for p in perms) and all(p["what"] for p in perms),
+          (len(documented), len(perms)))
+    # Opening a route to everyone is a decision. This list is that decision,
+    # written down: adding a route here is what a reviewer is asked to agree to.
+    expected_open = {
+        ("POST", "/api/auth/login"),
+        ("POST", "/api/auth/password"),
+        ("POST", "/api/notifications/{notification_id}/read"),
+        ("POST", "/api/risks"),
+        ("POST", "/api/risks/{risk_id}/comments"),
+        ("POST", "/api/threat-models/{model_id}/scenarios/{scenario_id}/comments"),
+        ("POST", "/api/exceptions"),
+        ("PATCH", "/api/exceptions/{exception_id}"),
+    }
+    actually_open = {(p["method"], p["path"]) for p in perms if p["open"]}
+    check("the routes open to every signed-in user are exactly the reviewed list",
+          actually_open == expected_open, sorted(actually_open ^ expected_open))
+
+    auditor_pw, auditor_pw_changed, auditor_pw_reset = (new_password() for _ in range(3))
+    status, auditor_user = call("POST", "/users", {
+        "email": "walk.auditor@example.com", "full_name": "Walk Auditor",
+        "password": auditor_pw, "roles": ["Auditor"]}, admin)
+    status, body = call("POST", "/auth/login",
+                        {"email": "walk.auditor@example.com", "password": auditor_pw})
+    auditor = body.get("token")
+    nowhere = "00000000-0000-0000-0000-000000000000"
+
+    def fill(path):
+        import re as _re
+        return _re.sub(r"\{[a-z_]+\}", nowhere, path)[len("/api"):]
+
+    # An Auditor is refused before the body is read or the record is fetched,
+    # so an empty body and an id that matches nothing are enough to ask.
+    let_through = []
+    walked = 0
+    for p in perms:
+        if p["open"] or "Auditor" in p["roles"]:
+            continue
+        walked += 1
+        status, body = call(p["method"], fill(p["path"]), {}, auditor)
+        if status != 403 or body.get("code") != "forbidden":
+            let_through.append((p["method"], p["path"], status))
+    check("a read-only user is refused on every other write route (" + str(walked) + " walked)",
+          not let_through and walked >= 70, let_through or walked)
+    unauthenticated = []
+    for p in perms:
+        if p["path"] == "/api/auth/login":
+            continue
+        status, body = call(p["method"], fill(p["path"]), {})
+        if status != 403 or body.get("code") != "not_authenticated":
+            unauthenticated.append((p["method"], p["path"], status))
+    check("and nobody reaches any of them without signing in", not unauthenticated, unauthenticated)
+
+    section("Policies: written by the Policy Owner, frozen once approved (PL-6)")
+    status, pol = call("POST", "/policies", {"title": "Regression: who may write a policy"}, analyst)
+    check("an analyst cannot create a policy", status == 403, status)
+    status, pol = call("POST", "/policies", {
+        "title": "Regression: who may write a policy", "purpose": "Test.", "scope": "All.",
+        "body": "First text.", "policy_owner_id": _USERS_CACHE["policy@example.com"]}, policy_editor)
+    check("the Policy Owner creates one", status == 201, (status, pol.get("message")))
+    pid = pol.get("id")
+    status, body = call("PATCH", "/policies/" + pid, {"body": "Rewritten by the CISO."}, ciso)
+    check("the CISO, who approves policies, cannot rewrite one", status == 403, status)
+    status, body = call("POST", "/policies/" + pid + "/approve", {}, ciso)
+    check("a Draft is not approved before it is submitted for review (PINV-5)",
+          status == 409, (status, body.get("message")))
+    status, body = call("POST", "/policies/" + pid + "/transition", {"target": "Under_Review"}, policy_editor)
+    check("it is submitted for review", status == 200, (status, body.get("message")))
+    status, body = call("POST", "/policies/" + pid + "/approve", {}, ciso)
+    check("the CISO approves it", status == 200 and body.get("approved_by"), (status, body.get("message")))
+    status, body = call("PATCH", "/policies/" + pid, {"body": "Second text, after approval."}, policy_editor)
+    check("editing the text after approval voids the approval",
+          status == 200 and not body.get("approved_by"), (status, body.get("approved_by")))
+    _, paudit = call("GET", "/audit?entity_type=policy&entity_id=" + pid, token=admin)
+    check("and the voiding is audited", "APPROVAL_VOIDED" in {a["action"] for a in paudit},
+          sorted({a["action"] for a in paudit}))
+    call("POST", "/policies/" + pid + "/approve", {}, ciso)
+    status, body = call("POST", "/policies/" + pid + "/transition", {"target": "Approved"}, ciso)
+    check("re-approved, it moves to Approved", status == 200, (status, body.get("message")))
+    status, body = call("PATCH", "/policies/" + pid, {"body": "Third text, slipped in."}, policy_editor)
+    check("PL-6: approved text is not edited", status == 409 and "PL-6" in str(body.get("message")),
+          (status, body.get("message")))
+    _, ctls_now = call("GET", "/controls", token=analyst)
+    status, body = call("POST", "/policies/" + pid + "/controls", {"id": ctls_now[0]["id"]}, analyst)
+    check("an analyst cannot link a control to a policy", status == 403, status)
+    status, body = call("POST", "/policies/" + pid + "/controls", {"id": ctls_now[0]["id"]}, policy_editor)
+    check("the Policy Owner links one", status == 200, (status, body.get("message")))
+    _, paudit = call("GET", "/audit?entity_type=policy&entity_id=" + pid, token=admin)
+    check("and the link is in the audit trail", "POLICY_CONTROL_LINKED" in {a["action"] for a in paudit},
+          sorted({a["action"] for a in paudit}))
+
+    section("Exceptions: corrected by the requester, decided by somebody else (PE-6, PE-7)")
+    _, pols_now = call("GET", "/policies", token=analyst)
+    live = next(p for p in pols_now if p["lifecycle_state"] == "Active")
+    ask = {"policy_id": live["id"], "title": "Regression: exception rules",
+           "business_justification": "Test.", "risk_statement": "Regression.",
+           "compensating_controls": "None needed.", "expiry_date": IN_30_DAYS}
+    status, body = call("POST", "/exceptions", dict(ask, expiry_date=days_from_now(3650)), analyst)
+    check("PE-1: a request cannot ask for ten years", status == 409 and "PE-1" in str(body.get("message")),
+          (status, body.get("message")))
+    status, exc = call("POST", "/exceptions", ask, analyst)
+    check("an exception is requested", status == 201, (status, exc.get("message")))
+    xid = exc.get("id")
+    status, body = call("PATCH", "/exceptions/" + xid, {"title": "Edited by someone else"}, grc)
+    check("PE-6: somebody else cannot edit the request", status == 403 and "PE-6" in str(body.get("message")),
+          (status, body.get("message")))
+    status, body = call("PATCH", "/exceptions/" + xid, {"title": "Regression: exception rules, corrected"}, analyst)
+    check("the requester corrects their own request", status == 200, (status, body.get("message")))
+    status, cexc = call("POST", "/exceptions", dict(ask, title="Regression: the CISO's own request"), ciso)
+    status, body = call("POST", "/exceptions/" + cexc.get("id", nowhere) + "/transition", {"target": "Approved"}, ciso)
+    check("PE-7: a requester does not approve their own exception",
+          status == 409 and "PE-7" in str(body.get("message")), (status, body.get("message")))
+    status, body = call("POST", "/exceptions/" + xid + "/transition", {"target": "Approved"}, ciso)
+    check("the CISO approves the analyst's request", status == 200, (status, body.get("message")))
+    status, body = call("PATCH", "/exceptions/" + xid, {"expiry_date": IN_90_DAYS}, analyst)
+    check("PE-6: an approved exception's expiry is not edited afterwards",
+          status == 409 and "PE-6" in str(body.get("message")), (status, body.get("message")))
+    status, body = call("POST", "/exceptions/" + xid + "/transition", {"target": "Expired"}, ciso)
+    check("nobody expires an exception by hand: the platform does, on its date",
+          status == 409 and (body.get("detail") or {}).get("system_only") is True, (status, body))
+
+    section("Threat models: edited by AppSec and the model's own owner; a sign-off covers what was signed")
+    _, tms_now = call("GET", "/threat-models", token=appsec)
+    seeded = next(t for t in tms_now if t["reference"] == "TM-001")
+    status, tm = call("POST", "/threat-models", {
+        "title": "Regression: sign-offs", "attack_surface_id": seeded["attack_surface_id"],
+        "system_owner_id": seeded["system_owner_id"], "methodology": "STRIDE"}, analyst)
+    check("an analyst cannot create a threat model", status == 403, status)
+    status, tm = call("POST", "/threat-models", {
+        "title": "Regression: sign-offs", "attack_surface_id": seeded["attack_surface_id"],
+        "system_owner_id": seeded["system_owner_id"], "methodology": "STRIDE"}, appsec)
+    check("AppSec creates one", status == 201, (status, tm.get("message")))
+    mid = "/threat-models/" + tm.get("id", nowhere)
+    call("POST", mid + "/transition", {"target": "Decomposition"}, appsec)
+    status, body = call("POST", mid + "/components", {"name": "Edge", "component_type": "Process"}, grc)
+    check("a GRC Engineer cannot add a component", status == 403, status)
+    status, body = call("POST", mid + "/components", {
+        "name": "Edge", "component_type": "Process", "data_classification": "Public"}, appsec)
+    check("AppSec adds a component", status in (200, 201), (status, body.get("message")))
+    _, tmd = call("GET", mid, token=appsec)
+    comp = (tmd.get("components") or [{}])[0].get("id")
+    call("POST", mid + "/transition", {"target": "Threat_Analysis"}, appsec)
+    status, body = call("POST", mid + "/scenarios", {
+        "component_id": comp, "category": "Tampering",
+        "description": "Regression scenario.", "inherent_severity": "Low"}, appsec)
+    check("AppSec adds a scenario", status in (200, 201), (status, body.get("message"), comp))
+    _, tmd = call("GET", mid, token=appsec)
+    scen = (tmd.get("scenarios") or [{}])[0]
+    sid = mid + "/scenarios/" + scen.get("id", nowhere)
+    status, body = call("POST", sid + "/accept", {
+        "acceptance_expiry": IN_90_DAYS, "acceptance_rationale": "Low, accepted for the test."}, appsec)
+    check("AppSec accepts a Low scenario locally", status == 200, (status, body.get("message")))
+    _, tmd = call("GET", mid, token=appsec)
+    scen = next(x for x in tmd["scenarios"] if x["id"] == scen["id"])
+    _, me_appsec = call("GET", "/auth/me", token=appsec)
+    check("ROLE-4: the record says who accepted it", scen.get("accepted_by") == me_appsec["id"],
+          scen.get("accepted_by"))
+    _, taudit = call("GET", "/audit?entity_type=threat_scenario&entity_id=" + scen["id"], token=admin)
+    check("and the acceptance is audited", "SCENARIO_ACCEPTED" in {a["action"] for a in taudit},
+          sorted({a["action"] for a in taudit}))
+    status, body = call("PATCH", "/threat-models/" + seeded["id"] + "/scenarios/" + scen["id"],
+                        {"status_rationale": "reached through the wrong model"}, appsec)
+    check("a scenario is not reachable through another model's address", status == 404, status)
+    for target in ("Mitigation_Design", "Review"):
+        call("POST", mid + "/transition", {"target": target}, appsec)
+    _, tmd = call("GET", mid, token=appsec)
+    status, body = call("POST", mid + "/signoff", {"as_role": "appsec"}, appsec)
+    _, tmd = call("GET", mid, token=appsec)
+    check("AppSec signs the model in Review", tmd.get("lifecycle_state") == "Review" and bool(tmd.get("appsec_signoff_at")),
+          (tmd.get("lifecycle_state"), status, body.get("message")))
+    status, body = call("PATCH", sid, {"description": "Regression scenario, reworded after signing."}, appsec)
+    _, tmd = call("GET", mid, token=appsec)
+    check("TINV-13: changing a scenario after a signature clears the signature",
+          status == 200 and not tmd.get("appsec_signoff_at") and "TINV-13" in str(tmd.get("signoff_stripped_reason")),
+          (status, tmd.get("appsec_signoff_at"), tmd.get("signoff_stripped_reason")))
+    status, body = call("PATCH", mid, {"system_owner_id": seeded["system_owner_id"]}, sysowner)
+    status, body = call("PATCH", mid, {"appsec_partner_id": me_appsec["id"]}, sysowner)
+    check("TM-OWN: the system owner does not reassign who owns the model",
+          status == 403 and "TM-OWN" in str(body.get("message")), (status, body.get("message")))
+    status, body = call("POST", mid + "/transition", {"target": "Abandoned", "reason": "Regression model."}, appsec)
+    status, body = call("PATCH", sid, {"description": "Edited after the model was abandoned."}, appsec)
+    check("PERM-7: an abandoned model is not edited", status == 409 and "PERM-7" in str(body.get("message")),
+          (status, body.get("message")))
+
+    section("Treatments: the plan is the analyst's, progress is the owner's (TRT-6, TRT-7, TRT-8)")
+    delivery_user = _USERS_CACHE["delivery@example.com"]
+    plan = {"title": "Regression: who may change a treatment", "description": "Test plan.",
+            "treatment_owner_id": delivery_user, "target_date": IN_90_DAYS}
+    status, body = call("POST", "/treatments", plan, delivery)
+    check("a treatment owner cannot create a treatment", status == 403, status)
+    status, trt = call("POST", "/treatments", plan, analyst)
+    check("the analyst creates one", status == 201, (status, trt.get("message")))
+    tid = "/treatments/" + trt.get("id", nowhere)
+    status, body = call("PATCH", tid, {"target_date": days_from_now(700)}, delivery)
+    check("its owner cannot move their own deadline", status == 403, (status, body.get("message")))
+    status, body = call("PATCH", tid, {"evidence_ref": "EVID-owner"}, delivery)
+    check("its owner can attach evidence", status == 200, (status, body.get("message")))
+    status, body = call("POST", tid + "/checkins", {"status": "On_Track", "notes": "Not mine."}, grc)
+    check("TRT-7: progress is reported by the owner, not by anyone", status == 403, status)
+    status, body = call("POST", tid + "/checkins", {"status": "Finished_Honest", "notes": "x"}, delivery)
+    check("TRT-7: a check-in status has to be a configured one", status == 409, (status, body.get("message")))
+    status, body = call("POST", tid + "/checkins", {"status": "On_Track", "notes": "Started."}, delivery)
+    check("the owner reports progress", status == 201, (status, body.get("message")))
+    status, body = call("POST", tid + "/approvals", {"assigned_to": auditor_user.get("id")}, analyst)
+    check("TRT-8: the requester cannot name an approver with no authority",
+          status == 409 and "TRT-8" in str(body.get("message")), (status, body.get("message")))
+    status, body = call("POST", tid + "/approvals", {}, analyst)
+    check("TRT-8: an approval request names who decides it", status == 409, (status, body.get("message")))
+    status, body = call("POST", tid + "/validate", {"notes": "Feasible."}, grc)
+    check("the GRC Engineer validates the plan", status == 200 and body.get("grc_eng_validated") is True,
+          (status, body.get("message")))
+    status, body = call("PATCH", tid, {"description": "A different plan."}, analyst)
+    check("changing the plan after validation withdraws the validation",
+          status == 200 and body.get("grc_eng_validated") is False, (status, body.get("grc_eng_validated")))
+    call("POST", tid + "/validate", {"notes": "Feasible again."}, grc)
+    status, body = call("POST", tid + "/transition", {"target": "Validated"}, grc)
+    status, body = call("PATCH", tid, {"description": "Changed once Validated."}, analyst)
+    check("TRT-6: the plan is frozen once it leaves Proposed",
+          status == 409 and "TRT-6" in str(body.get("message")), (status, body.get("message")))
+    status, body = call("POST", tid + "/transition", {"target": "Cancelled", "reason": "Regression."}, ciso)
+    status2, body2 = call("POST", tid + "/transition", {"target": "Cancelled", "reason": "Again."}, ciso)
+    check("a cancelled treatment cannot be cancelled again", status == 200 and status2 == 409, (status, status2))
+    status, body = call("PATCH", tid, {"evidence_ref": "after the end"}, delivery)
+    check("PERM-7: a cancelled treatment is not edited", status == 409 and "PERM-7" in str(body.get("message")),
+          (status, body.get("message")))
+
+    section("RESIDUAL.4: governance approval is recorded by the approver")
+    _, risks_end = call("GET", "/risks", token=analyst)
+    in_residual = next((r for r in risks_end if r["lifecycle_state"] == "Evidence_Residual"), None)
+    check("a risk is in Evidence_Residual to test with", in_residual is not None)
+    rid = "/risks/" + (in_residual or {}).get("id", nowhere)
+    status, body = call("PATCH", rid, {"gate_governance_approved": True}, analyst)
+    check("the analyst can no longer tick governance approval", status == 422, status)
+    status, body = call("POST", rid + "/residual/approve", {}, analyst)
+    check("nor record it in the owner's place", status == 403, status)
+    _, rdet = call("GET", rid, token=analyst)
+    owner_email = next(u["email"] for u in all_users if u["id"] == rdet["risk_owner_id"])
+    status, body = call("POST", rid + "/residual/approve", {}, login(owner_email))
+    check("the risk's own owner records it, with their name",
+          status == 200 and body.get("governance_approved_by") == rdet["risk_owner_id"],
+          (status, body.get("message")))
+
+    section("PERM-7 and the engine: finished records stay finished")
+    closed = next((r for r in risks_end if r["lifecycle_state"] == "Closed"), None)
+    if closed is None:
+        target_risk = next(r for r in risks_end if r["lifecycle_state"] not in ("Closed",))
+        sql("UPDATE risks SET lifecycle_state = 'Closed', phase = 7 WHERE id = :id", id=target_risk["id"])
+        closed = target_risk
+    status, body = call("PATCH", "/risks/" + closed["id"], {"title": "Edited after closure"}, analyst)
+    check("a closed risk is not edited", status == 409 and "PERM-7" in str(body.get("message")),
+          (status, body.get("message")))
+    status, body = call("POST", "/risks/" + closed["id"] + "/comments", {"body": "Still discussable."}, analyst)
+    check("but it can still be discussed", status == 201, status)
+
+    section("USR-8 and USR-4: passwords and leavers")
+    _, admin_me2 = call("GET", "/auth/me", token=admin)
+    status, body = call("POST", "/users/" + admin_me2["id"] + "/password", {"password": "taken-over-123"}, ciso)
+    check("USR-8: a CISO cannot reset an Admin's password", status == 403 and "USR-8" in str(body.get("message")),
+          (status, body.get("message")))
+    status, body = call("POST", "/auth/login", {"email": "walk.auditor@example.com", "password": auditor_pw})
+    second_session = body.get("token")
+    status, body = call("POST", "/auth/password",
+                        {"current_password": "not-it", "new_password": auditor_pw_changed}, auditor)
+    check("changing your own password needs the current one", status == 403, status)
+    # Token times are whole seconds, so let the clock move before the change.
+    import time as _time
+    _time.sleep(1.1)
+    status, body = call("POST", "/auth/password",
+                        {"current_password": auditor_pw, "new_password": auditor_pw_changed}, auditor)
+    check("with it, the password changes and a new session is returned", status == 200 and body.get("token"), status)
+    status, _ = call("GET", "/auth/me", token=body.get("token"))
+    check("the new session works", status == 200, status)
+    status, body = call("GET", "/auth/me", token=second_session)
+    check("every other session the account had is ended",
+          status == 403 and body.get("code") == "not_authenticated", (status, body))
+    _time.sleep(1.1)
+    call("POST", "/users/" + auditor_user["id"] + "/password", {"password": auditor_pw_reset}, admin)
+    status, body = call("GET", "/auth/me", token=auditor)
+    check("an Admin's reset ends the account's sessions too", status == 403, status)
+    status, leaver = call("POST", "/users", {"email": "gone.owner@example.com", "full_name": "Gone Owner",
+                                             "password": "gone-owner-123", "roles": ["Policy_Owner"]}, admin)
+    call("POST", "/users/" + leaver["id"] + "/deactivate", {"reason": "left"}, admin)
+    status, body = call("PATCH", "/policies/" + live["id"], {"policy_owner_id": leaver["id"]}, policy_editor)
+    check("USR-4: a deactivated person is not named as an owner",
+          status == 409 and "USR-4" in str(body.get("message")), (status, body.get("message")))
+
+    section("Compliance and the scheduled jobs are not open to everyone")
+    status, body = call("POST", "/engine/jobs/run", {}, analyst)
+    check("an analyst cannot run the scheduled jobs", status == 403, status)
+    _, fws = call("GET", "/compliance/frameworks", token=grc)
+    adopted = next(f for f in fws["frameworks"] if f["adopted"])
+    status, body = call("POST", "/compliance/frameworks/" + adopted["framework_id"] + "/adoption",
+                        {"adopted": False}, analyst)
+    check("an analyst cannot drop a framework", status == 403, status)
+    _, assets_now = call("GET", "/assets", token=analyst)
+    scoped = next(a for a in assets_now if a.get("compliance_scopes"))
+    status, body = call("POST", "/compliance/assets/" + scoped["id"] + "/scopes", {"compliance_scopes": []}, grc)
+    check("a GRC Engineer cannot clear an asset's compliance scope (PERM-1)", status == 403, status)
+    status, body = call("POST", "/compliance/assets/" + scoped["id"] + "/scopes",
+                        {"compliance_scopes": scoped["compliance_scopes"]}, control_analyst)
+    check("the Control Analyst sets it", status == 200, (status, body.get("message")))
 
     section("Audit trail captured the whole run")
     status, audit = call("GET", "/audit?limit=500", token=ciso)

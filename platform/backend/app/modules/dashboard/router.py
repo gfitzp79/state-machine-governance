@@ -10,9 +10,10 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from sqlalchemy import select
 
+from app.core import authz
 from app.core.governance import governance
 from app.core.security import CurrentUser, DbSession
 from app.engine import cascades, invariants
@@ -247,7 +248,19 @@ def scoring_model(user: CurrentUser) -> dict[str, Any]:
     }
 
 
-@router.post("/engine/jobs/run")
+@router.get("/engine/permissions")
+def permissions(request: Request, user: CurrentUser) -> list[dict[str, Any]]:
+    """Every route that writes, and who may call it (PERM-6). Read from the
+    running application, so it is the rule in force rather than a description."""
+    return authz.permission_map(request.app)
+
+
+# The jobs act with the platform's own authority: they expire exceptions, lock
+# residual scores and raise risks. Running them on demand was open to anyone.
+JOB_RUNNERS = ("Admin", "CISO", "GRC_Engineer")
+
+
+@router.post("/engine/jobs/run", dependencies=[authz.roles("running the scheduled jobs", *JOB_RUNNERS)])
 def run_scheduled_jobs(session: DbSession, user: CurrentUser) -> dict[str, Any]:
     """The time-based invariants: CE expiry, acceptance expiry, exception expiry,
     SLA breach. In production these run on a scheduler; exposing them here makes

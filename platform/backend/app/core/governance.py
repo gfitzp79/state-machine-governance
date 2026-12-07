@@ -319,7 +319,7 @@ class GovernanceConfig:
 
     # -- edit permissions --------------------------------------------------
 
-    EDITABLE_RECORDS = ("risk", "control", "asset")
+    EDITABLE_RECORDS = ("risk", "control", "asset", "policy", "treatment", "threat_model")
 
     @property
     def edit_permissions(self) -> dict[str, tuple[str, ...]]:

@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+from app.core import authz
 from app.core.governance import governance
 from app.core.security import CurrentUser, DbSession
 from app.modules.policy.machine import POLICY_EXCEPTION_MACHINE, POLICY_MACHINE
@@ -39,6 +40,10 @@ class PolicyCreate(BaseModel):
     compliance_mappings: list[str] = []
     policy_owner_id: str | None = None
 
+    # A field this schema does not know is refused, not dropped: a client
+    # that sends approved_by or lifecycle_state should be told it did nothing.
+    model_config = {"extra": "forbid"}
+
 
 class PolicyUpdate(BaseModel):
     title: str | None = None
@@ -54,20 +59,32 @@ class PolicyUpdate(BaseModel):
     change_summary: str | None = None
 
 
+    model_config = {"extra": "forbid"}
+
+
 class ApproveRequest(BaseModel):
     # Optional and, when given, must be the caller. Kept so existing clients
     # that send their own id still work.
     approver_id: str | None = None
 
 
+    model_config = {"extra": "forbid"}
+
+
 class LinkRequest(BaseModel):
     id: str
+
+
+    model_config = {"extra": "forbid"}
 
 
 class TransitionRequest(BaseModel):
     target: str
     reason: str | None = None
     version: str | None = None
+
+
+    model_config = {"extra": "forbid"}
 
 
 class ExceptionCreate(BaseModel):
@@ -77,6 +94,9 @@ class ExceptionCreate(BaseModel):
     risk_statement: str | None = None
     compensating_controls: str | None = None
     expiry_date: date
+
+
+    model_config = {"extra": "forbid"}
 
 
 class ExceptionUpdate(BaseModel):
@@ -99,6 +119,9 @@ class StandardCreate(BaseModel):
     compliance_mappings: list[str] = []
 
 
+    model_config = {"extra": "forbid"}
+
+
 @router.get("")
 def list_policies(
     session: DbSession, user: CurrentUser, state: str | None = None
@@ -109,7 +132,7 @@ def list_policies(
     return rows
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, dependencies=[authz.editors("policy")])
 def create_policy(payload: PolicyCreate, session: DbSession, user: CurrentUser) -> dict[str, Any]:
     svc = PolicyService(session, user.id, user.role_names)
     return svc.detail(svc.create_policy(payload.model_dump(exclude_none=True)))
@@ -135,7 +158,7 @@ def reference_data(user: CurrentUser) -> dict[str, Any]:
     }
 
 
-@router.post("/standards", status_code=201)
+@router.post("/standards", status_code=201, dependencies=[authz.editors("policy")])
 def create_standard(
     payload: StandardCreate, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -150,7 +173,7 @@ def get_policy(policy_id: str, session: DbSession, user: CurrentUser) -> dict[st
     return svc.detail(svc.get(policy_id))
 
 
-@router.patch("/{policy_id}")
+@router.patch("/{policy_id}", dependencies=[authz.editors("policy")])
 def update_policy(
     policy_id: str, payload: PolicyUpdate, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -160,7 +183,12 @@ def update_policy(
     return svc.detail(policy)
 
 
-@router.post("/{policy_id}/approve")
+# PINV-5 admits CISO level or above, and those are the only two roles at it.
+# The service still checks the level, the approver's identity and the state.
+@router.post(
+    "/{policy_id}/approve",
+    dependencies=[authz.roles("approving a policy", "CISO", "Admin")],
+)
 def approve_policy(
     policy_id: str, payload: ApproveRequest, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -170,7 +198,7 @@ def approve_policy(
     return svc.detail(policy)
 
 
-@router.post("/{policy_id}/controls")
+@router.post("/{policy_id}/controls", dependencies=[authz.editors("policy")])
 def link_control(
     policy_id: str, payload: LinkRequest, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -180,7 +208,7 @@ def link_control(
     return svc.detail(policy)
 
 
-@router.delete("/{policy_id}/controls/{link_id}")
+@router.delete("/{policy_id}/controls/{link_id}", dependencies=[authz.editors("policy")])
 def unlink_control(
     policy_id: str, link_id: str, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -190,7 +218,7 @@ def unlink_control(
     return svc.detail(policy)
 
 
-@router.post("/{policy_id}/transition")
+@router.post("/{policy_id}/transition", dependencies=[authz.gate(POLICY_MACHINE)])
 def transition_policy(
     policy_id: str, payload: TransitionRequest, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -215,7 +243,13 @@ def list_exceptions(
     return rows
 
 
-@exceptions_router.post("", status_code=201)
+@exceptions_router.post(
+    "",
+    status_code=201,
+    dependencies=[
+        authz.anyone("anyone may request an exception to a policy; approval is the gate (PE-1)")
+    ],
+)
 def create_exception(
     payload: ExceptionCreate, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -229,18 +263,27 @@ def get_exception(exception_id: str, session: DbSession, user: CurrentUser) -> d
     return svc.detail(svc.get(exception_id))
 
 
-@exceptions_router.patch("/{exception_id}")
+@exceptions_router.patch(
+    "/{exception_id}",
+    dependencies=[
+        authz.anyone(
+            "the requester corrects their own request; the service refuses everyone else (PE-6)"
+        )
+    ],
+)
 def update_exception(
     exception_id: str, payload: ExceptionUpdate, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
     svc = ExceptionService(session, user.id, user.role_names)
     exc = svc.get(exception_id)
-    svc.apply(exc, payload.model_dump(exclude_unset=True))
-    session.commit()
+    svc.update_exception(exc, payload.model_dump(exclude_unset=True))
     return svc.detail(exc)
 
 
-@exceptions_router.post("/{exception_id}/transition")
+@exceptions_router.post(
+    "/{exception_id}/transition",
+    dependencies=[authz.gate(POLICY_EXCEPTION_MACHINE)],
+)
 def transition_exception(
     exception_id: str, payload: TransitionRequest, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:

@@ -35,16 +35,18 @@ def s1_asset_and_control():
     ctx["portal"] = idof(asset)
 
     r.refused("appsec", "PATCH", f"/assets/{ctx['portal']}", {"tier": "Tier_2"},
-              "Someone else cannot edit the asset (PERM-1)", "PERM-1")
+              "Someone else cannot edit the asset", "PERM-")
     r.do("sysowner", "PATCH", f"/assets/{ctx['portal']}",
          {"description": "Internet-facing portal for card management, payments and statements."},
          step="Its system owner edits the asset")
-    s, b = r.do("admin", "POST", f"/compliance/assets/{ctx['portal']}/scopes",
+    r.refused("grc", "POST", f"/compliance/assets/{ctx['portal']}/scopes", {"compliance_scopes": []},
+              "A GRC Engineer cannot change the asset's compliance scope", "PERM-")
+    s, b = r.do("sysowner", "POST", f"/compliance/assets/{ctx['portal']}/scopes",
                 {"compliance_scopes": ["NIST-CSF-2.0"]},
                 step="Portal placed in NIST CSF scope")
 
     r.refused("control", "POST", "/controls", {"title": "Owner-made control"},
-              "The control owner cannot create a control record (PERM-1)", "PERM-1")
+              "The control owner cannot create a control record", "PERM-")
     s, obj = r.do("controlanalyst", "POST", "/controls", {
         "title": "Web application firewall on customer-facing applications",
         "description": "Managed WAF with OWASP core rule set and bot management.",

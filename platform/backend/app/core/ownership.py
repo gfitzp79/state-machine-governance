@@ -60,6 +60,32 @@ def holder_of(*, fields: dict[str, str]) -> Callable[[Any, Any], bool]:
     return holds
 
 
+def assert_assignable(session: Any, entity: Any, changes: dict[str, Any], fields: dict[str, str]) -> None:
+    """USR-4: a deactivated person is not newly named as accountable.
+
+    This cannot be an invariant. An invariant sees the record as it is, not
+    what changed, and a closed risk may rightly still name somebody who has
+    since left. So it is checked at the moment of assignment: only for an owner
+    field in this write, and only when the value is changing.
+    """
+    from app.core.errors import Conflict
+    from app.modules.identity.models import User
+
+    for field in fields:
+        if field not in changes:
+            continue
+        user_id = changes[field]
+        if not user_id or user_id == getattr(entity, field, None):
+            continue
+        person = session.get(User, user_id)
+        if person is not None and not person.is_active:
+            raise Conflict(
+                "USR-4: " + person.full_name + " is deactivated and cannot be named as "
+                + field.removesuffix("_id").replace("_", " ") + ".",
+                detail={"rule": "USR-4", "field": field},
+            )
+
+
 def describe(fields: dict[str, str]) -> str:
     """The mechanism text, so each registration does not restate it by hand."""
     pairs = ", ".join(field + " requires " + role for field, role in sorted(fields.items()))
