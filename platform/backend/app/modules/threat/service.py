@@ -10,13 +10,14 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any
 
-from app.core.errors import Conflict, NotFound
+from app.core.errors import Conflict, Forbidden, NotFound
 from app.core.governance import governance
 from app.core.model_base import utcnow
 from app.core.service import LifecycleService
 from app.engine import AuditTrail, cascades
 from app.modules.control.models import ControlDeployment
 from app.modules.threat.context import ThreatContext
+from app.modules.threat.invariants import MODEL_OWNER_ROLES
 from app.modules.threat.machine import THREAT_MODEL_MACHINE
 from app.modules.threat.models import (
     SEVERITY_ORDER,
@@ -35,12 +36,155 @@ class ThreatModelService(LifecycleService[ThreatModel]):
     machine = THREAT_MODEL_MACHINE
     entity_name = "threat_model"
     reference_prefix = "TM"
+    # PERM-1: permissions.edit.threat_model says who changes a model. The
+    # model's own named system owner is admitted beside those roles, method by
+    # method, through require_edit(also_user=...).
+    edit_kind = "threat_model"
+    # The same map TINV-12 reads, so a deactivated person cannot be newly named
+    # as system owner or AppSec partner (USR-4).
+    owner_roles = MODEL_OWNER_ROLES
 
     def create_model(self, data: dict[str, Any]) -> ThreatModel:
+        # Nobody is the system owner of a model that does not exist yet, so
+        # creating one takes a configured role.
+        self.require_edit()
         tm = ThreatModel(reference=self.next_reference(), created_by=self.actor_id, **data)
         self.create(tm)
         self.session.commit()
         return tm
+
+    def update_model(self, tm: ThreatModel, changes: dict[str, Any]) -> ThreatModel:
+        """Edit the model's own fields: title, description and who owns it."""
+        self.require_edit(also_user=tm.system_owner_id, entity=tm)
+        owners = [
+            f for f in self.owner_roles if f in changes and changes[f] != getattr(tm, f)
+        ]
+        # TM-OWN: the system owner edits the model because they are named on
+        # it. If they could also change who is named, they could hand the model
+        # to themselves or away from AppSec, and the two signatures TINV-2
+        # relies on would be chosen by one of the signatories.
+        if owners and not self.can_edit():
+            allowed = governance.edit_permissions.get(self.edit_kind, ())
+            raise Forbidden(
+                "TM-OWN: who owns a threat model is changed by "
+                + (" or ".join(allowed) or "no role (none is configured)")
+                + ", not by its system owner. Ask one of them to reassign it.",
+                detail={"rule": "TM-OWN", "fields": owners, "allowed": list(allowed)},
+            )
+        if owners:
+            # Before the write: the schema refuses an AppSec signature held by
+            # the system owner, and a stale signature must not be what blocks
+            # naming a new owner. Nothing is committed until the edit succeeds.
+            self._content_changed(
+                tm,
+                " and ".join(
+                    "the " + f.removesuffix("_id").replace("_", " ") for f in owners
+                ).replace("appsec", "AppSec") + " changed",
+            )
+            self.session.flush()
+        self.apply(tm, changes)
+        self.session.commit()
+        return tm
+
+    # -- TINV-13: a sign-off covers what was signed -------------------------
+
+    def _content_changed(self, tm: ThreatModel, reason: str) -> None:
+        """TINV-13: a sign-off covers what was signed.
+
+        A signature given in Review used to survive whatever was edited
+        afterwards, so a model could go Active on two signatures for content
+        neither signatory had seen, and an Active model could be rewritten
+        without anyone signing again. `reason` names what changed, worded to
+        read on after the model reference: "scenario THR-004 was reopened".
+
+        Called from every method that changes what the signatories reviewed,
+        after the change is applied and before the changed record's invariants
+        are enforced. An Active model has to be back in Review by then, or
+        TINV-1 refuses the scenario that has just become Identified. Never
+        called from sign_off or from a transition, so signing and activating do
+        not undo themselves. Comments and evidence do not change the content.
+        """
+        signers = [u for u in (tm.appsec_signoff_by, tm.owner_signoff_by) if u]
+        if tm.lifecycle_state == "Active":
+            self._return_to_review(
+                tm,
+                "TINV-13: " + reason + " while " + tm.reference + " was Active. "
+                "The model returned to Review and both sign-offs were cleared. "
+                "Review the change and sign again.",
+            )
+        elif signers:
+            tm.signoff_stripped_reason = (
+                "TINV-13: " + reason + " after sign-off. Both sign-offs were "
+                "cleared. Review the change and sign again."
+            )
+            AuditTrail.record(
+                self.session,
+                actor_id=self.actor_id,
+                entity_type="threat_model",
+                entity_id=tm.id,
+                action="SIGNOFF_STRIPPED",
+                changed_fields={
+                    "rule": "TINV-13",
+                    "reason": reason,
+                    "appsec_signoff_by": {"from": tm.appsec_signoff_by, "to": None},
+                    "owner_signoff_by": {"from": tm.owner_signoff_by, "to": None},
+                },
+            )
+            tm.appsec_signoff_by = None
+            tm.appsec_signoff_at = None
+            tm.owner_signoff_by = None
+            tm.owner_signoff_at = None
+        else:
+            return
+        # Whoever signed is told their signature no longer stands, unless they
+        # made the change themselves.
+        for recipient in dict.fromkeys(signers + [tm.system_owner_id]):
+            if recipient == self.actor_id:
+                continue
+            AuditTrail.notify(
+                self.session,
+                recipient_id=recipient,
+                entity_type="threat_model",
+                entity_id=tm.id,
+                event_type="threat_model_signoff_stripped",
+                title="Threat model " + tm.reference + " needs signing again",
+                body=tm.signoff_stripped_reason or reason,
+            )
+
+    def _return_to_review(self, tm: ThreatModel, reason: str) -> None:
+        """Fire the Active to Review edge on the platform's behalf.
+
+        The steps and their order are those of LifecycleService.transition:
+        gate, invariants, the edge's own cascade (threat_model.reopened, which
+        strips both sign-offs and records the reason), then the transition
+        audit. It does not commit. The edit that caused this is still in
+        flight, and if that edit is refused the model must stay Active and
+        signed, so both land in the caller's one transaction or neither does.
+        `system=True` because TINV-13 makes this automatic: the person editing
+        is not choosing to send the model back.
+        """
+        result, transition = self.machine.fire(
+            tm, "Review", self.context(reason=reason), system=True
+        )
+        self.session.flush()
+        self.enforce(tm, reason=reason)
+        effects = cascades.emit_all(
+            transition.cascades,
+            self.session,
+            self.entity_name,
+            tm.id,
+            self.actor_id,
+            reason=reason,
+        )
+        self.session.flush()
+        AuditTrail.record_transition(
+            self.session,
+            actor_id=self.actor_id,
+            entity_type=self.entity_name,
+            entity_id=tm.id,
+            gate_result=result,
+            cascade_effects=effects,
+        )
 
     # -- components -------------------------------------------------------
 
@@ -88,12 +232,14 @@ class ThreatModelService(LifecycleService[ThreatModel]):
                 )
 
     def add_component(self, tm: ThreatModel, data: dict[str, Any]) -> ThreatComponent:
+        self.require_edit(also_user=tm.system_owner_id, entity=tm)
         self._validate_component(data)
         self._own_component(tm, data.get("source_component_id"), "source_component_id")
         self._own_component(tm, data.get("target_component_id"), "target_component_id")
         component = ThreatComponent(threat_model_id=tm.id, **data)
         self.session.add(component)
         self.session.flush()
+        self._content_changed(tm, "component " + component.name + " was added")
         # TINV-9: sensitive data cannot float outside a declared trust zone.
         self.enforce(component, "threat_component")
         AuditTrail.record(
@@ -116,6 +262,7 @@ class ThreatModelService(LifecycleService[ThreatModel]):
     def update_component(
         self, tm: ThreatModel, component_id: str, data: dict[str, Any]
     ) -> ThreatComponent:
+        self.require_edit(also_user=tm.system_owner_id, entity=tm)
         component = self.session.get(ThreatComponent, component_id)
         if component is None or component.threat_model_id != tm.id:
             raise NotFound("component not found on this model")
@@ -127,8 +274,10 @@ class ThreatModelService(LifecycleService[ThreatModel]):
             if hasattr(component, field):
                 setattr(component, field, value)
         self.session.flush()
-        self.enforce(component, "threat_component")
         diff = AuditTrail.diff(before, {k: getattr(component, k, None) for k in data})
+        if diff:
+            self._content_changed(tm, "component " + component.name + " was changed")
+        self.enforce(component, "threat_component")
         if diff:
             AuditTrail.record(
                 self.session,
@@ -143,12 +292,25 @@ class ThreatModelService(LifecycleService[ThreatModel]):
         return component
 
     def delete_component(self, tm: ThreatModel, component_id: str) -> None:
+        self.require_edit(also_user=tm.system_owner_id, entity=tm)
         component = self.session.get(ThreatComponent, component_id)
         if component is None or component.threat_model_id != tm.id:
             raise NotFound("component not found on this model")
         if any(s.component_id == component_id for s in tm.scenarios):
             raise Conflict("remove the scenarios on this component first")
+        name = component.name
         self.session.delete(component)
+        self.session.flush()
+        self._content_changed(tm, "component " + name + " was removed")
+        # Removing part of the decomposition left no trace of who removed it.
+        AuditTrail.record(
+            self.session,
+            actor_id=self.actor_id,
+            entity_type="threat_component",
+            entity_id=component_id,
+            action="DELETE",
+            changed_fields={"name": name, "threat_model": tm.reference},
+        )
         self.session.commit()
 
     # -- scenarios --------------------------------------------------------
@@ -167,6 +329,7 @@ class ThreatModelService(LifecycleService[ThreatModel]):
     # -- scenarios --------------------------------------------------------
 
     def add_scenario(self, tm: ThreatModel, data: dict[str, Any]) -> ThreatScenario:
+        self.require_edit(also_user=tm.system_owner_id, entity=tm)
         self._own_component(tm, data.get("component_id"), "component_id")
         count = self.session.query(ThreatScenario).count()
         scenario = ThreatScenario(
@@ -177,12 +340,29 @@ class ThreatModelService(LifecycleService[ThreatModel]):
         )
         self.session.add(scenario)
         self.session.flush()
+        self._content_changed(tm, "scenario " + scenario.reference + " was added")
         self.enforce(scenario, "threat_scenario")
+        # A new threat on the model is part of its record, and said nothing
+        # about who raised it beyond a column on the row.
+        AuditTrail.record(
+            self.session,
+            actor_id=self.actor_id,
+            entity_type="threat_scenario",
+            entity_id=scenario.id,
+            action="CREATE",
+            changed_fields={
+                "reference": scenario.reference,
+                "category": scenario.category,
+                "inherent_severity": scenario.inherent_severity,
+            },
+        )
         self.session.commit()
         return scenario
 
     def mitigate(self, scenario: ThreatScenario, deployment_id: str, assurance: str):
         """TINV-4: a scenario is Mitigated only by a control that is actually running."""
+        tm = scenario.model
+        self.require_edit(also_user=tm.system_owner_id, entity=tm)
         deployment = self.session.get(ControlDeployment, deployment_id)
         if deployment is None:
             raise NotFound("control deployment not found")
@@ -220,6 +400,11 @@ class ThreatModelService(LifecycleService[ThreatModel]):
             scenario.reopened_at = utcnow()
 
         self.session.flush()
+        self._content_changed(
+            tm,
+            "a mitigation by " + deployment.reference + " was linked to scenario "
+            + scenario.reference,
+        )
         self.enforce(scenario, "threat_scenario")
         AuditTrail.record(
             self.session,
@@ -253,6 +438,8 @@ class ThreatModelService(LifecycleService[ThreatModel]):
 
     def accept_locally(self, scenario: ThreatScenario, expiry: date, rationale: str):
         """TINV-3 and TINV-5 both refuse here before any write happens."""
+        tm = scenario.model
+        self.require_edit(also_user=tm.system_owner_id, entity=tm)
         if (
             SEVERITY_ORDER[scenario.inherent_severity]
             >= governance.minimum_promotable_severity_rank
@@ -277,8 +464,27 @@ class ThreatModelService(LifecycleService[ThreatModel]):
         scenario.status = "Accepted"
         scenario.acceptance_expiry = expiry
         scenario.acceptance_rationale = rationale
+        # ROLE-4: an acceptance is an approval, recorded by the person giving
+        # it. It used to store nobody and write no audit entry, so a threat
+        # could be accepted and the record could not say by whom.
+        scenario.accepted_by = self.actor_id
+        scenario.accepted_at = utcnow()
         self.session.flush()
+        self._content_changed(tm, "scenario " + scenario.reference + " was accepted locally")
         self.enforce(scenario, "threat_scenario")
+        AuditTrail.record(
+            self.session,
+            actor_id=self.actor_id,
+            entity_type="threat_scenario",
+            entity_id=scenario.id,
+            action="SCENARIO_ACCEPTED",
+            changed_fields={
+                "severity": scenario.inherent_severity,
+                "expiry": expiry,
+                "rationale": rationale,
+                "accepted_by": self.actor_id,
+            },
+        )
         self.session.commit()
         return scenario
 
@@ -298,15 +504,29 @@ class ThreatModelService(LifecycleService[ThreatModel]):
             return None
         return user_id if any(r.startswith(role) for r in person.role_names) else None
 
-    def promote_to_risk(self, scenario: ThreatScenario, data: dict[str, Any]):
+    def promote_to_risk(
+        self, scenario: ThreatScenario, data: dict[str, Any], system: bool = False
+    ):
         """The bidirectional link that makes threat modelling part of GRC rather
-        than an adjacent activity."""
+        than an adjacent activity.
+
+        `system=True` is for the scheduled promotion of a threat left
+        unaddressed (codified-rules 20.2). Nobody is choosing to promote it, so
+        there is no person whose role could be checked. It waives the role
+        check and nothing else: a model in a final state is still not changed
+        (PERM-7).
+        """
         from app.modules.risk.service import RiskService
 
+        tm = scenario.model
+        if system:
+            self.require_open(tm)
+        else:
+            self.require_edit(also_user=tm.system_owner_id, entity=tm)
         if scenario.promoted_risk_id:
             raise Conflict("this scenario has already been promoted")
 
-        model = scenario.model
+        model = tm
         risk_service = RiskService(self.session, self.actor_id, self.actor_roles)
         severity_to_impact = {"Low": 2, "Medium": 3, "High": 4, "Critical": 5}
         risk = risk_service.create_risk(
@@ -359,6 +579,9 @@ class ThreatModelService(LifecycleService[ThreatModel]):
         scenario.status = "Promoted_To_Risk"
         scenario.promoted_risk_id = risk.id
         self.session.flush()
+        self._content_changed(
+            tm, "scenario " + scenario.reference + " was promoted to " + risk.reference
+        )
         self.enforce(scenario, "threat_scenario")
         AuditTrail.record(
             self.session,
@@ -383,6 +606,8 @@ class ThreatModelService(LifecycleService[ThreatModel]):
         The reverse of mitigation or acceptance, and the same rule applies: a
         status change is a decision that carries a reason (TINV-10).
         """
+        tm = scenario.model
+        self.require_edit(also_user=tm.system_owner_id, entity=tm)
         if scenario.status == "Identified":
             raise Conflict("this scenario is already Identified")
         if scenario.status == "Promoted_To_Risk":
@@ -395,7 +620,11 @@ class ThreatModelService(LifecycleService[ThreatModel]):
         scenario.status_rationale = rationale
         scenario.reopened_reason = rationale
         scenario.reopened_at = utcnow()
+        # ROLE-4: the acceptance no longer stands, so neither does its signature.
+        scenario.accepted_by = None
+        scenario.accepted_at = None
         self.session.flush()
+        self._content_changed(tm, "scenario " + scenario.reference + " was reopened")
         self.enforce(scenario, "threat_scenario")
         AuditTrail.record(
             self.session,
@@ -421,17 +650,29 @@ class ThreatModelService(LifecycleService[ThreatModel]):
             "status_rationale",
             "component_id",
         )
+        # What the signatories reviewed. A target date or a note on the
+        # rationale does not change the threat or how bad it is (TINV-13).
+        reviewed = ("description", "category", "inherent_severity", "component_id")
+        tm = scenario.model
+        self.require_edit(also_user=tm.system_owner_id, entity=tm)
         if data.get("component_id"):
-            self._own_component(scenario.model, data["component_id"], "component_id")
+            self._own_component(tm, data["component_id"], "component_id")
         before = {k: getattr(scenario, k, None) for k in data if k in editable}
         for field, value in data.items():
             if field in editable:
                 setattr(scenario, field, value)
         self.session.flush()
-        self.enforce(scenario, "threat_scenario")
         diff = AuditTrail.diff(
             before, {k: getattr(scenario, k, None) for k in data if k in editable}
         )
+        changed = [f.replace("_", " ") for f in reviewed if f in diff]
+        if changed:
+            self._content_changed(
+                tm,
+                "the " + ", ".join(changed) + " of scenario " + scenario.reference
+                + " changed",
+            )
+        self.enforce(scenario, "threat_scenario")
         if diff:
             AuditTrail.record(
                 self.session,
@@ -450,6 +691,8 @@ class ThreatModelService(LifecycleService[ThreatModel]):
         TINV-7 again: Mitigated is an assertion backed by a link. Remove the
         backing and the assertion cannot stand.
         """
+        tm = scenario.model
+        self.require_edit(also_user=tm.system_owner_id, entity=tm)
         link = self.session.get(ThreatMitigationLink, link_id)
         if link is None or link.scenario_id != scenario.id:
             raise NotFound("mitigation link not found on this scenario")
@@ -464,6 +707,9 @@ class ThreatModelService(LifecycleService[ThreatModel]):
             )
             scenario.reopened_at = utcnow()
         self.session.flush()
+        self._content_changed(
+            tm, "a mitigation was unlinked from scenario " + scenario.reference
+        )
         self.enforce(scenario, "threat_scenario")
         AuditTrail.record(
             self.session,
@@ -496,7 +742,12 @@ class ThreatModelService(LifecycleService[ThreatModel]):
         self, scenario: ThreatScenario, data: dict[str, Any]
     ) -> ThreatScenarioEvidence:
         """Append-only. The database rejects UPDATE and DELETE on this table, so a
-        correction supersedes rather than rewrites (TINV-10)."""
+        correction supersedes rather than rewrites (TINV-10).
+
+        Evidence supports the model; it does not change what was signed, so
+        the sign-offs stand (TINV-13)."""
+        tm = scenario.model
+        self.require_edit(also_user=tm.system_owner_id, entity=tm)
         evidence = ThreatScenarioEvidence(
             scenario_id=scenario.id,
             title=data["title"],
@@ -533,6 +784,8 @@ class ThreatModelService(LifecycleService[ThreatModel]):
         """
         from app.modules.risk.models import Risk
 
+        tm = scenario.model
+        self.require_edit(also_user=tm.system_owner_id, entity=tm)
         if link_type not in governance.risk_link_types:
             raise Conflict(
                 link_type + " is not a configured risk link type. Configured values "
@@ -578,6 +831,9 @@ class ThreatModelService(LifecycleService[ThreatModel]):
                 "Carried by " + risk.reference + " in the risk register."
             )
         self.session.flush()
+        self._content_changed(
+            tm, "scenario " + scenario.reference + " was linked to " + risk.reference
+        )
         self.enforce(scenario, "threat_scenario")
         AuditTrail.record(
             self.session,
@@ -603,6 +859,8 @@ class ThreatModelService(LifecycleService[ThreatModel]):
     def unlink_risk(self, scenario: ThreatScenario, link_id: str) -> None:
         """Removing the link that carried the exposure returns the scenario to
         Identified: the register no longer demonstrably holds it."""
+        tm = scenario.model
+        self.require_edit(also_user=tm.system_owner_id, entity=tm)
         link = self.session.get(ThreatScenarioRiskLink, link_id)
         if link is None or link.scenario_id != scenario.id:
             raise NotFound("risk link not found on this scenario")
@@ -622,6 +880,9 @@ class ThreatModelService(LifecycleService[ThreatModel]):
                 )
                 scenario.reopened_at = utcnow()
         self.session.flush()
+        self._content_changed(
+            tm, "a risk link was removed from scenario " + scenario.reference
+        )
         self.enforce(scenario, "threat_scenario")
         AuditTrail.record(
             self.session,
@@ -639,6 +900,7 @@ class ThreatModelService(LifecycleService[ThreatModel]):
     def sign_off(self, tm: ThreatModel, as_role: str) -> ThreatModel:
         """TINV-2. Team membership satisfies the AppSec signature; the System
         Owner signature is personal to the named owner."""
+        self.require_open(tm)
         if as_role == "appsec":
             if not any(
                 r in self.actor_roles for r in ("AppSec_Lead", "AppSec_Engineer", "Admin")
@@ -698,6 +960,12 @@ class ThreatModelService(LifecycleService[ThreatModel]):
             **summarise_model(tm),
             "description": tm.description,
             "signoff_stripped_reason": tm.signoff_stripped_reason,
+            # For the interface to hide what the service would refuse (PERM-1,
+            # PERM-7). Convenience only: the service is what enforces it.
+            "can_edit": (
+                self.can_edit(tm.system_owner_id)
+                and tm.lifecycle_state not in self.machine.terminal
+            ),
             "components": [self.component_detail(c, tm) for c in tm.components],
             "scenarios": [self.scenario_detail(s) for s in tm.scenarios],
             "context": self.environment(tm),
@@ -744,6 +1012,8 @@ class ThreatModelService(LifecycleService[ThreatModel]):
             "remediation_target_date": s.remediation_target_date,
             "acceptance_expiry": s.acceptance_expiry,
             "acceptance_rationale": s.acceptance_rationale,
+            "accepted_by": s.accepted_by,
+            "accepted_at": s.accepted_at,
             "promoted_risk_id": s.promoted_risk_id,
             "reopened_reason": s.reopened_reason,
             "reopened_at": s.reopened_at,

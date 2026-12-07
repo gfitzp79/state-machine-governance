@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, Boxes, FileText, Lock, PlayCircle, ShieldAlert, Target, Wrench } from 'lucide-react'
-import { api, ApiError } from '../lib/api'
+import { api, ApiError, getStoredUser } from '../lib/api'
 import { PageHeader } from '../components/Layout'
 import { Card, PageLoader, Stat, useToast } from '../components/ui'
 import { Heatmap } from '../components/governance'
@@ -79,10 +79,14 @@ export default function Dashboard() {
         title="Governance posture"
         description="Live state across the five lifecycles. Every number here is derived from the state machines, not entered by hand."
         actions={
-          <button className="btn-ghost" onClick={runJobs} disabled={busy}>
-            <PlayCircle className="h-4 w-4" />
-            Run scheduled jobs
-          </button>
+          // The jobs act with the platform's authority, so running them by
+          // hand is for the roles the API admits.
+          (getStoredUser()?.roles ?? []).some((r) => ['Admin', 'CISO', 'GRC_Engineer'].includes(r)) ? (
+            <button className="btn-ghost" onClick={runJobs} disabled={busy}>
+              <PlayCircle className="h-4 w-4" />
+              Run scheduled jobs
+            </button>
+          ) : undefined
         }
       />
 

@@ -165,6 +165,10 @@ class Risk(Base, UUIDPrimaryKey, Timestamped):
         Boolean, nullable=False, default=False
     )
     gate_governance_approved: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # RESIDUAL.4 asks for an approver and a time, not a tick. Set only by the
+    # person approving (ROLE-4), at /residual/approve.
+    gate_governance_approved_by: Mapped[str | None] = mapped_column(String(36))
+    gate_governance_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     gate_drift_tracked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     evidence_ref: Mapped[str | None] = mapped_column(Text)
     residual_gate_notes: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)

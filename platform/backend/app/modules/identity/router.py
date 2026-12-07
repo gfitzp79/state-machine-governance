@@ -8,9 +8,19 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import func, select
 
+from app.core import authz
 from app.core.errors import Conflict, Forbidden, NotFound
 from app.core.governance import governance
-from app.core.security import CurrentUser, DbSession, create_token, verify_password
+from app.core.security import (
+    CurrentUser,
+    DbSession,
+    create_token,
+    hash_password,
+    stamp_credentials_changed,
+    verify_password,
+    verify_password_or_dummy,
+)
+from app.engine import AuditTrail
 from app.modules.identity.admin import MANAGERS, UserAdmin, accountabilities, traces
 from app.modules.identity.models import (
     APP_ROLES,
@@ -53,7 +63,16 @@ class DeactivateRequest(BaseModel):
 
 
 class PasswordReset(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     password: str = Field(min_length=8)
+
+
+class PasswordChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str
+    new_password: str = Field(min_length=8)
 
 
 def _user_dict(user: User) -> dict[str, Any]:
@@ -70,12 +89,12 @@ def _user_dict(user: User) -> dict[str, Any]:
     }
 
 
-@router.post("/auth/login")
+@router.post("/auth/login", dependencies=[authz.public("signing in is how a caller becomes known")])
 def login(payload: LoginRequest, session: DbSession) -> dict[str, Any]:
     user = session.execute(
         select(User).where(func.lower(User.email) == payload.email.strip().lower())
     ).scalar_one_or_none()
-    if user is None or not verify_password(payload.password, user.password_hash):
+    if not verify_password_or_dummy(payload.password, user.password_hash if user else None):
         raise Forbidden("invalid email or password")
     if not user.is_active:
         raise Forbidden("this account is deactivated")
@@ -83,6 +102,25 @@ def login(payload: LoginRequest, session: DbSession) -> dict[str, Any]:
         "token": create_token(user.id, user.email, list(user.role_names)),
         "user": _user_dict(user),
     }
+
+
+@router.post(
+    "/auth/password",
+    dependencies=[authz.anyone("changing your own password, proven with the current one")],
+)
+def change_own_password(
+    payload: PasswordChange, session: DbSession, user: CurrentUser
+) -> dict[str, Any]:
+    """USR-8: your own password, changed with the current one. Every other
+    session the account holds ends; this one continues on the token returned."""
+    if not verify_password(payload.current_password, user.password_hash):
+        raise Forbidden("the current password is not right")
+    user.password_hash = hash_password(payload.new_password)
+    stamp_credentials_changed(user)
+    AuditTrail.record(session, actor_id=user.id, entity_type="user", entity_id=user.id,
+                      action="PASSWORD_CHANGED", changed_fields={"sessions_ended": True})
+    session.commit()
+    return {"token": create_token(user.id, user.email, list(user.role_names))}
 
 
 @router.get("/auth/me")
@@ -121,7 +159,7 @@ def list_users(
     return [_user_dict(u) for u in users]
 
 
-@router.post("/users", status_code=201)
+@router.post("/users", status_code=201, dependencies=[authz.roles("managing users", *MANAGERS)])
 def create_user(payload: UserCreate, session: DbSession, user: CurrentUser) -> dict[str, Any]:
     created = UserAdmin(session, user).create(**payload.model_dump())
     session.commit()
@@ -142,7 +180,7 @@ def get_user(user_id: str, session: DbSession, user: CurrentUser) -> dict[str, A
     return body
 
 
-@router.patch("/users/{user_id}")
+@router.patch("/users/{user_id}", dependencies=[authz.roles("managing users", *MANAGERS)])
 def update_user(
     user_id: str, payload: UserUpdate, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -151,7 +189,7 @@ def update_user(
     return _user_dict(target)
 
 
-@router.post("/users/{user_id}/deactivate")
+@router.post("/users/{user_id}/deactivate", dependencies=[authz.roles("managing users", *MANAGERS)])
 def deactivate_user(
     user_id: str, payload: DeactivateRequest, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -160,14 +198,14 @@ def deactivate_user(
     return _user_dict(target)
 
 
-@router.post("/users/{user_id}/reactivate")
+@router.post("/users/{user_id}/reactivate", dependencies=[authz.roles("managing users", *MANAGERS)])
 def reactivate_user(user_id: str, session: DbSession, user: CurrentUser) -> dict[str, Any]:
     target = UserAdmin(session, user).reactivate(user_id)
     session.commit()
     return _user_dict(target)
 
 
-@router.post("/users/{user_id}/password")
+@router.post("/users/{user_id}/password", dependencies=[authz.roles("managing users", *MANAGERS)])
 def reset_password(
     user_id: str, payload: PasswordReset, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -176,7 +214,7 @@ def reset_password(
     return {"ok": True}
 
 
-@router.delete("/users/{user_id}")
+@router.delete("/users/{user_id}", dependencies=[authz.roles("managing users", *MANAGERS)])
 def delete_user(user_id: str, session: DbSession, user: CurrentUser) -> dict[str, Any]:
     summary = UserAdmin(session, user).delete(user_id)
     session.commit()
@@ -217,7 +255,7 @@ def notifications(
     ]
 
 
-@router.post("/notifications/{notification_id}/read")
+@router.post("/notifications/{notification_id}/read", dependencies=[authz.anyone("marking your own notification as read; the service refuses anyone else's")])
 def mark_read(notification_id: str, session: DbSession, user: CurrentUser) -> dict[str, Any]:
     notification = session.get(Notification, notification_id)
     if notification is None or notification.recipient_id != user.id:

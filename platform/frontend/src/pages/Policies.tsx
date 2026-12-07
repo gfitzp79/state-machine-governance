@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, Plus } from 'lucide-react'
 import { api, ApiError } from '../lib/api'
+import { useCanEdit } from '../lib/permissions'
 import { PageHeader } from '../components/Layout'
 import { PersonSelect } from '../components/people'
 import { Badge, Card, Empty, Field, Modal, PageLoader, Table, Tabs, useToast } from '../components/ui'
 import { cx, formatDate, label, relativeDays } from '../lib/format'
 
 export default function Policies() {
+  const canWrite = useCanEdit('policy')
   const [policies, setPolicies] = useState<any[] | null>(null)
   const [exceptions, setExceptions] = useState<any[]>([])
   const [ref, setRef] = useState<any>(null)
@@ -38,10 +40,12 @@ export default function Policies() {
               <Plus className="h-4 w-4" />
               Exception
             </button>
-            <button className="btn-primary" onClick={() => setModal('policy')}>
-              <Plus className="h-4 w-4" />
-              New policy
-            </button>
+            {canWrite && (
+              <button className="btn-primary" onClick={() => setModal('policy')}>
+                <Plus className="h-4 w-4" />
+                New policy
+              </button>
+            )}
           </>
         }
       />

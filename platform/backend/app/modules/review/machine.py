@@ -22,15 +22,23 @@ def _retested_since_repair(review: ControlReview, _ctx: TransitionContext) -> bo
 
 
 def _passing_test(review: ControlReview):
-    """The latest Pass recorded on the deployment after the review opened."""
+    """The deployment's most recent test, if it is a Pass recorded after the
+    review opened.
+
+    The most recent, not any: a review that stays open across a second failure
+    used to complete on the pass from before it, and tell everyone the control
+    worked again on evidence the later test had contradicted (REV-2).
+    """
     dep = review.deployment
     if dep is None:
         return None
-    passes = [
-        t for t in dep.tests
-        if t.result == "Pass" and t.tested_at is not None and t.tested_at > review.opened_at
-    ]
-    return max(passes, key=lambda t: t.tested_at) if passes else None
+    tests = [t for t in dep.tests if t.tested_at is not None]
+    if not tests:
+        return None
+    latest = max(tests, key=lambda t: t.tested_at)
+    if latest.result == "Pass" and latest.tested_at > review.opened_at:
+        return latest
+    return None
 
 
 def _deployment_live(review: ControlReview, _ctx: TransitionContext) -> bool:

@@ -11,7 +11,7 @@ technically feasible, and the treatment owner saying they will actually deliver 
 from __future__ import annotations
 
 from app.engine import Precondition, StateMachine, Transition, TransitionContext
-from app.modules.treatment.models import TREATMENT_STATES, Treatment
+from app.modules.treatment.models import TREATMENT_APPROVAL, TREATMENT_STATES, Treatment
 
 
 def _has_owner(t: Treatment, _ctx: TransitionContext) -> bool:
@@ -45,7 +45,12 @@ def _has_checkin(t: Treatment, _ctx: TransitionContext) -> bool:
 
 
 def _approved(t: Treatment, _ctx: TransitionContext) -> bool:
-    return any(a.decision == "Approved" for a in t.approvals)
+    """TRT-8: only an approval of the treatment itself opens this gate. An
+    approved date extension used to count, so agreeing to a new deadline also
+    approved the work."""
+    return any(
+        a.decision == "Approved" and a.approval_type == TREATMENT_APPROVAL for a in t.approvals
+    )
 
 
 TREATMENT_MACHINE = StateMachine(

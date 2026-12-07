@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 from app.core.config import SHIPPED_SECRETS, settings
+from app.core import authz
 from app.core.errors import DomainError
 from app.db_init import bootstrap
 
@@ -131,3 +132,13 @@ for r in (
     dashboard_router.router,
 ):
     app.include_router(r, prefix="/api")
+
+# PERM-6: the default is refusal. A write route that declares no permission
+# used to behave exactly like one that needs none, which is how five record
+# types went unprotected. Now it stops the application from starting.
+_unguarded = authz.unguarded_routes(app)
+if _unguarded:
+    raise RuntimeError(
+        "PERM-6: these write routes declare no permission. Add a guard from "
+        "app.core.authz to each: " + "; ".join(_unguarded)
+    )

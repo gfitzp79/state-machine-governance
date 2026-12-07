@@ -122,7 +122,7 @@ def s3_risk_lifecycle(r, ctx):
 
     # The unlock endpoint is a second door to the same score. Does it read the same records?
     call("PATCH", rp, {"gate_evidence_provided": True, "gate_effectiveness_confirmed": True,
-                       "gate_governance_approved": True, "gate_drift_tracked": True,
+                       "gate_drift_tracked": True,
                        "evidence_ref": "pending"}, r.tokens["analyst"])
     s_unlock, b = call("POST", rp + "/residual/unlock", None, r.tokens["analyst"])
     s_score, b2 = call("POST", rp + "/score/residual", {
@@ -212,9 +212,15 @@ def s3_risk_lifecycle(r, ctx):
 
     r.do("analyst", "PATCH", rp, {
         "gate_mitigations_implemented": True, "gate_evidence_provided": True,
-        "gate_effectiveness_confirmed": True, "gate_governance_approved": True,
+        "gate_effectiveness_confirmed": True,
         "gate_drift_tracked": True, "evidence_ref": "CHG-4411; EVID-MFA-rollout-dashboard",
-    }, step="Analyst records the five residual gate conditions")
+    }, step="Analyst records the residual gate conditions that are the analyst's to record")
+    r.refused("analyst", "PATCH", rp, {"gate_governance_approved": True},
+              "The analyst cannot tick governance approval", None)
+    r.refused("analyst", "POST", rp + "/residual/approve", None,
+              "Nor record it in the owner's place (RESIDUAL.4)", "PERM-")
+    r.do("sysowner", "POST", rp + "/residual/approve", None,
+         step="The risk's own owner records governance approval (RESIDUAL.4)")
     r.do("analyst", "POST", rp + "/residual/unlock", None, step="Residual unlocked")
     ce = r.get("analyst", rp + "/ce-resolution")
     r.check("Effective CE is the worst in scope: CE-Medium", ce.get("effective_ce") == "CE-Medium",

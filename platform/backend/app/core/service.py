@@ -43,6 +43,11 @@ class LifecycleService(Generic[T]):
     # (codified-rules 2.5). None means the record has no edit rule of its own.
     edit_kind: str | None = None
 
+    # Fields that name a person as accountable, and the role each requires
+    # (ROLE-1). Set to the same map the module's ownership invariant uses, so a
+    # deactivated person cannot be newly named in one (USR-4).
+    owner_roles: dict[str, str] = {}
+
     def __init__(self, session: Session, actor_id: str | None, actor_roles: Sequence[str] = ()):
         self.session = session
         self.actor_id = actor_id
@@ -135,6 +140,10 @@ class LifecycleService(Generic[T]):
     def apply(self, entity: Any, changes: dict[str, Any], *, action: str = "UPDATE") -> Any:
         """Apply a partial update, enforce invariants, audit the field-level diff."""
         self.validate_taxonomy(changes)
+        if self.owner_roles:
+            from app.core.ownership import assert_assignable
+
+            assert_assignable(self.session, entity, changes, self.owner_roles)
         before = {k: getattr(entity, k, None) for k in changes}
         for field, value in changes.items():
             if not hasattr(entity, field):
@@ -158,6 +167,11 @@ class LifecycleService(Generic[T]):
         self.validate_taxonomy(
             {f: getattr(entity, f, None) for f in self.taxonomy}
         )
+        if self.owner_roles:
+            from app.core.ownership import assert_assignable
+
+            named = {f: getattr(entity, f, None) for f in self.owner_roles}
+            assert_assignable(self.session, object(), named, self.owner_roles)
         self.session.add(entity)
         self.session.flush()
         self.enforce(entity)
@@ -242,17 +256,46 @@ class LifecycleService(Generic[T]):
             also_user is not None and also_user == self.actor_id
         )
 
-    def require_edit(self, also_user: str | None = None) -> None:
+    def require_open(self, entity: Any, machine: StateMachine | None = None) -> None:
+        """PERM-7: a record in a final state is not edited.
+
+        Closed risks, completed treatments, deprecated policies and
+        decommissioned deployments all used to accept edits, so the record of
+        how something ended could be rewritten afterwards. Leaving a final
+        state is a transition (reopening a risk), and it is audited as one.
+        """
+        machine = machine or getattr(self, "machine", None)
+        if machine is None:
+            return
+        state = getattr(entity, machine.state_field, None)
+        if state in machine.terminal:
+            label = getattr(entity, "reference", None) or self.entity_name
+            raise Conflict(
+                "PERM-7: " + str(label) + " is " + str(state).replace("_", " ")
+                + ", which is final. It cannot be changed"
+                + (
+                    "; " + " or ".join(sorted(t.gate for t in machine.transitions if t.source == state))
+                    + " leaves that state."
+                    if any(t.source == state for t in machine.transitions)
+                    else "."
+                ),
+                detail={"rule": "PERM-7", "state": state},
+            )
+
+    def require_edit(self, also_user: str | None = None, entity: Any = None) -> None:
         """PERM-1: only the configured roles change what a record says.
 
         Roles used to gate transitions and nothing else, so anyone signed in
         could rewrite a risk's statement, change its owners, link controls to
         it or set its scores. `also_user` admits one named person besides the
-        configured roles, such as an asset's own system owner.
+        configured roles, such as an asset's own system owner. Pass `entity`
+        to also refuse a record in a final state (PERM-7).
         """
         from app.core.governance import governance
 
         if self.can_edit(also_user):
+            if entity is not None:
+                self.require_open(entity)
             return
         allowed = governance.edit_permissions.get(self.edit_kind or "", ())
         raise Forbidden(
@@ -266,7 +309,7 @@ class LifecycleService(Generic[T]):
     def update(self, entity: Any, changes: dict[str, Any]) -> Any:
         """An edit made by a person, as opposed to a change made by the engine.
         Routers call this; internal flows keep calling apply."""
-        self.require_edit()
+        self.require_edit(entity=entity)
         return self.apply(entity, changes)
 
     def require_role(self, *roles: str) -> None:

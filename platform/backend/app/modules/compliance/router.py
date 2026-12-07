@@ -8,15 +8,18 @@ from typing import Any
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+from app.core import authz
 from app.core.governance import governance
 from app.core.security import CurrentUser, DbSession
-from app.modules.compliance.machine import REQUIREMENT_ASSESSMENT_MACHINE
+from app.modules.compliance.machine import APPROVER, ASSESSOR, REQUIREMENT_ASSESSMENT_MACHINE
 from app.modules.compliance.service import ComplianceService
 
 router = APIRouter(prefix="/compliance", tags=["compliance"])
 
 
 class AssessBody(BaseModel):
+    model_config = {"extra": "forbid"}
+
     target: str
     rationale: str | None = None
     owner_id: str | None = None
@@ -24,20 +27,28 @@ class AssessBody(BaseModel):
 
 
 class LinkBody(BaseModel):
+    model_config = {"extra": "forbid"}
+
     objective_id: str
     coverage_level: str = Field(default="Full")
     rationale: str | None = None
 
 
 class CoverageBody(BaseModel):
+    model_config = {"extra": "forbid"}
+
     coverage_level: str
 
 
 class AdoptBody(BaseModel):
+    model_config = {"extra": "forbid"}
+
     adopted: bool
 
 
 class ScopeBody(BaseModel):
+    model_config = {"extra": "forbid"}
+
     compliance_scopes: list[str]
 
 
@@ -72,7 +83,7 @@ def list_frameworks(session: DbSession, user: CurrentUser) -> dict[str, Any]:
     }
 
 
-@router.post("/frameworks/{framework_id}/adoption")
+@router.post("/frameworks/{framework_id}/adoption", dependencies=[authz.roles("adopting or dropping a framework", *APPROVER)])
 def set_adoption(
     framework_id: str, body: AdoptBody, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -138,7 +149,7 @@ def requirement_gates(
     }
 
 
-@router.post("/requirements/{requirement_id}/assess")
+@router.post("/requirements/{requirement_id}/assess", dependencies=[authz.gate(REQUIREMENT_ASSESSMENT_MACHINE)])
 def assess(
     requirement_id: str, body: AssessBody, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -148,7 +159,7 @@ def assess(
     return svc.assess(requirement_id, target, **payload)
 
 
-@router.post("/requirements/{requirement_id}/controls")
+@router.post("/requirements/{requirement_id}/controls", dependencies=[authz.roles("asserting which controls cover a requirement", *ASSESSOR)])
 def link_control(
     requirement_id: str, body: LinkBody, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -159,7 +170,7 @@ def link_control(
     return {"link_id": link.id, "coverage_level": link.coverage_level}
 
 
-@router.patch("/links/{link_id}")
+@router.patch("/links/{link_id}", dependencies=[authz.roles("asserting which controls cover a requirement", *ASSESSOR)])
 def set_coverage(
     link_id: str, body: CoverageBody, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -168,13 +179,13 @@ def set_coverage(
     return {"link_id": link.id, "coverage_level": link.coverage_level}
 
 
-@router.delete("/links/{link_id}")
+@router.delete("/links/{link_id}", dependencies=[authz.roles("asserting which controls cover a requirement", *ASSESSOR)])
 def unlink(link_id: str, session: DbSession, user: CurrentUser) -> dict[str, Any]:
     _service(session, user).unlink_control(link_id)
     return {"unlinked": link_id}
 
 
-@router.post("/assets/{asset_id}/scopes")
+@router.post("/assets/{asset_id}/scopes", dependencies=[authz.editors("asset", "System_Owner", what="changing an asset's compliance scope")])
 def set_asset_scopes(
     asset_id: str, body: ScopeBody, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:

@@ -653,7 +653,9 @@ def treatment_cancelled(event: CascadeEvent) -> None:
     ).all()
     for link in links:
         risk = event.session.get(Risk, link.risk_id)
-        if risk is None:
+        # A closed risk is a finished record; cancelling a treatment it once
+        # had does not reach back and wipe the residual it closed on.
+        if risk is None or risk.lifecycle_state == "Closed":
             continue
         risk.gate_mitigations_implemented = False
         risk.residual_score_locked = True

@@ -1,6 +1,6 @@
 # State Transitions Reference
 
-**Version:** 2.5-template | **License:** CC BY 4.0
+**Version:** 2.6-template | **License:** CC BY 4.0
 **Source:** Derived from [Codified Rules Specification](./codified-rules.md) §4-§5 (Risk and Treatment), §9 (Controls), §13 (Policy), §19-§20 (Threat)
 **Purpose:** Complete definition of every lifecycle state machine in the platform, including valid transitions, gate preconditions, blocking rules, and cascade behaviours. Designed for implementation teams to build phase-gate enforcement at the API layer.
 
@@ -105,6 +105,7 @@
 | **Re-assessment triggers** | Control CE degradation on linked control. Acceptance expiry reached. Treatment SLA breach. External trigger (incident, regulatory change, threat intelligence). |
 | **Re-assessment (`GATE_REASSESSMENT`)** | Risk_Analyst, GRC_Engineer, CISO or Admin. A reason is recorded, or supplied by a control-change or escalation flag. The risk returns to Phase 2 (Preconditions) and starts a new assessment cycle: the closing cycle is written to phase history, the treatment decision and acceptance are cleared, the residual re-locks, and the previous inherent score stays frozen until the preconditions pass again. See [codified-rules §7.5](./codified-rules.md#75-re-assessment-and-reopening-mandatory). |
 | **Closure (`GATE_CLOSURE`)** | Risk Owner, CISO or Admin. Closure rationale recorded (a reason given with the transition counts); treatment decision recorded; and the reported rating at or within appetite, **or** the activity avoided. A risk above appetite is reduced, accepted formally, or avoided: it is not closed by explaining it (codified-rules §1.2, APT-2). |
+| **Plan revised (`GATE_TREATMENT_REVISED`)** | Risk_Analyst, GRC_Engineer, CISO or Admin, with a reason. From Readout, Evidence and Residual, or Monitoring back to Phase 4 (Treatment), which is the only phase where the treatment decision is made (codified-rules §5.1, DEC-1 and DEC-2). The readout confirmation and the residual gate conditions are withdrawn and the residual re-locks. |
 | **Reopen (`GATE_REOPEN`)** | CISO or Admin, with a reason. Closed returns to Phase 2 and starts a new assessment cycle on the same terms as re-assessment (codified-rules §7.5). |
 
 ---

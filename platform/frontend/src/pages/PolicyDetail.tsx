@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { AlertTriangle, ArrowLeft, Link2, Plus, X } from 'lucide-react'
 import { api, getStoredUser, ApiError } from '../lib/api'
+import { ReadOnlyNote } from '../lib/permissions'
 import { PageHeader } from '../components/Layout'
 import { PersonSelect } from '../components/people'
 import {
@@ -117,6 +118,15 @@ export default function PolicyDetail() {
           </>
         }
       />
+
+      {!policy.can_edit ? (
+        <ReadOnlyNote kind="policy" />
+      ) : policy.content_frozen ? (
+        <ReadOnlyNote
+          kind="policy"
+          extra="This policy's text is what was approved, so it is frozen (PL-6). Open a revision to change it."
+        />
+      ) : null}
 
       {policy.realignment_pending > 0 && (
         <div className="mb-5 flex gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 dark:border-amber-900 dark:bg-amber-950/40">

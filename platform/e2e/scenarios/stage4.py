@@ -20,7 +20,7 @@ def s5_policy(r, ctx):
 
     # Who can put an approval on the record?
     s, b = call("POST", pp + "/approve", {"approver_id": r.uid("policy")}, r.tokens["policy"])
-    r.check("Policy owner cannot approve their own policy (PINV-5)", s in (409, 422), f"{s} {msg(b)}")
+    r.check("Policy owner cannot approve their own policy (PINV-5)", s in (403, 409, 422), f"{s} {msg(b)}")
     s, b = call("POST", pp + "/approve", {"approver_id": r.uid("ciso")}, r.tokens["policy"])
     if s == 200:
         r.record("FAIL", "The policy owner recorded the CISO's approval without the CISO doing anything",
@@ -52,14 +52,12 @@ def s5_policy(r, ctx):
                                  "version": "1.1", "change_summary": "Added bot management after audit finding."},
          step="Body revised, version 1.1, change summary")
     pol_now = r.get("policy", pp)
-    stale = pol_now.get("approved_by") == r.uid("ciso") or pol_now.get("approved_by") == r.uid("policy")
-    s, b = call("POST", pp + "/transition", {"target": "Approved"}, r.tokens["ciso"])
-    if s == 200 and stale:
-        r.gap("A revision is approved on the strength of the previous version's approval record",
-              "approved_by from v1.0 still satisfies PINV-5 for v1.1; nobody re-approves the new text "
-              "except by firing the transition.")
-    else:
-        r.note("Revision approval", f"{s} {msg(b)}")
+    r.check("Opening a revision clears the previous version's approval", not pol_now.get("approved_by"),
+            str(pol_now.get("approved_by")))
+    r.refused("ciso", "POST", pp + "/transition", {"target": "Approved"},
+              "The revision is not approved on the strength of the previous approval (PINV-5)", "PINV-5")
+    r.do("ciso", "POST", pp + "/approve", {}, step="CISO approves the revised text")
+    r.transition("ciso", pp, "Approved", step="Under_Revision -> Approved")
     r.transition("policy", pp, "Active", step="Revision back to Active")
     pol_now = r.get("policy", pp)
     versions = pol_now.get("versions") or []

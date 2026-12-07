@@ -166,11 +166,27 @@ class StateMachine:
         return tuple(self._edges.values())
 
     def lookup(self, source: str, target: str) -> Transition | None:
-        return self._edges.get((source, target)) or self._edges.get(("*", target))
+        """The edge from `source` to `target`, if there is one.
+
+        A wildcard edge ("from any state") does not apply to a state already
+        final, and never from a state to itself. It used to do both, so a
+        decommissioned deployment could be decommissioned again and re-run
+        every cascade that goes with it. Leaving a final state takes an edge
+        that names it, such as reopening a closed risk.
+        """
+        direct = self._edges.get((source, target))
+        if direct is not None:
+            return direct
+        if source == target or source in self.terminal:
+            return None
+        return self._edges.get(("*", target))
 
     def targets_from(self, source: str) -> tuple[str, ...]:
         direct = [t for (s, t) in self._edges if s == source]
-        wildcard = [t for (s, t) in self._edges if s == "*" and t != source]
+        wildcard = (
+            [] if source in self.terminal
+            else [t for (s, t) in self._edges if s == "*" and t != source]
+        )
         return tuple(dict.fromkeys(direct + wildcard))
 
     def describe(self) -> dict[str, Any]:
@@ -235,7 +251,8 @@ class StateMachine:
                 {
                     **result.as_dict(),
                     "roles": list(transition.roles),
-                    "role_permitted": not transition.roles or ctx.has_role(*transition.roles),
+                    "role_permitted": bool(transition.roles) and ctx.has_role(*transition.roles),
+                    "system_only": not transition.roles,
                     "description": transition.description,
                 }
             )
@@ -264,7 +281,15 @@ class StateMachine:
                     "allowed": list(self.targets_from(source)),
                 },
             )
-        if not system and transition.roles and not ctx.has_role(*transition.roles):
+        if not system and not transition.roles:
+            # No roles means no person fires it. It used to mean anybody could:
+            # the exception expiry gate named no roles, so any signed-in user
+            # could expire any approved exception.
+            raise GateBlocked(
+                transition.gate + ": this transition is made by the platform, not by a person",
+                detail={"gate": transition.gate, "required_roles": [], "system_only": True},
+            )
+        if not system and not ctx.has_role(*transition.roles):
             raise GateBlocked(
                 transition.gate + ": your roles do not permit this transition",
                 detail={"gate": transition.gate, "required_roles": list(transition.roles)},

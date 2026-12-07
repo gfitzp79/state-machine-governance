@@ -1,6 +1,6 @@
 # Data Model
 
-**Version:** 1.5 | **License:** CC BY 4.0
+**Version:** 1.6 | **License:** CC BY 4.0
 **Source:** Derived from [Codified Rules Specification](../specification/codified-rules.md) and validated against the [reference implementation](../platform).
 **Purpose:** Complete relational schema for the governance platform. 49 tables across 8 domains. All FK relationships, named constraints, and schema-level invariant enforcement documented. Designed for implementation teams to reproduce the data layer with full traceability to the specification.
 
@@ -127,6 +127,7 @@ User identity records. Synced from auth provider. Supports deactivation without 
 | created_at | timestamptz | NO | now() | |
 | updated_at | timestamptz | NO | now() | |
 | deactivated_at | timestamptz | YES | | Soft delete. Preserves audit references. |
+| credentials_changed_at | timestamptz | YES | | **USR-8**: a session token issued before this is refused |
 
 ### user_roles
 
@@ -253,6 +254,8 @@ Core risk register. 7-phase lifecycle with phase-gated transitions enforced at s
 | gate_evidence_provided | boolean | NO | false | Phase 6 gate |
 | gate_effectiveness_confirmed | boolean | NO | false | Phase 6 gate |
 | gate_governance_approved | boolean | NO | false | Phase 6 gate |
+| gate_governance_approved_by | uuid | YES | | **RESIDUAL.4**: the approver, set by their own act (ROLE-4), never by an edit |
+| gate_governance_approved_at | timestamptz | YES | | |
 | gate_drift_tracked | boolean | NO | false | Phase 6 gate |
 | readout_confirmed | boolean | NO | false | Phase 5 gate |
 | readout_conducted_at | timestamptz | YES | | |
@@ -1077,6 +1080,8 @@ Identified threats mapped to components.
 | status | text | NO | 'Identified' | CHECK: Identified/Mitigated/Accepted/Promoted_To_Risk |
 | remediation_target_date | date | YES | | Drives §20.2 auto-promotion |
 | acceptance_expiry | date | YES | | **TINV-5** |
+| accepted_by | uuid | YES | | Who accepted the scenario locally (ROLE-4). Cleared when it re-opens |
+| accepted_at | timestamptz | YES | | |
 | acceptance_rationale | text | YES | | **TINV-10** |
 | promoted_risk_id | uuid | YES | | FK to risks, ON DELETE SET NULL. **TINV-6** |
 | status_rationale | text | YES | | Reason for the most recent status change. A decision without a reason is not auditable (**TINV-10**). |

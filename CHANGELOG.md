@@ -13,6 +13,94 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security: refusal is now the default (PERM-6), and five record types are protected
+
+A review in December 2026 found that the edit permissions added in 0.3.0 covered
+risks, controls and assets only. Every other write was open to any signed-in
+user. Signed in with only the Auditor role, it was possible to:
+
+- rewrite an Active, approved policy, with the approval still showing
+- move an approved exception's expiry ten years out, or expire one
+- downgrade a Critical threat scenario to Low and accept it, with no record of
+  who accepted it and both sign-offs still standing
+- move a treatment's deadline and approve a deadline extension
+- drop an adopted framework, and run the scheduled jobs
+
+Each check had lived inside a service method that had to remember to make it,
+and a method with no check looks the same as one that needs none.
+
+**Every write route now declares who may call it**, in the route itself
+(`app/core/authz.py`), and the application refuses to start if one does not.
+The routes open to every signed-in user are a short reviewed list, pinned by a
+test. A new smoke test walks every other write route as a read-only user and
+expects a refusal on each.
+
+New edit permissions in `governance.yml`, each with its own rules:
+
+- **Policies** (`policy: [Policy_Owner]`). Approved or Active text is frozen
+  (PL-6). Editing text after approval voids the approval, and a revision needs
+  its own (PL-5). Control links are audited.
+- **Exceptions.** Corrected only by the requester, only while Requested (PE-6).
+  Decided by somebody else, and expired only by the platform (PE-7).
+- **Treatments** (`treatment: [Risk_Analyst]`). The plan is frozen once it
+  leaves Proposed, and changing it earlier withdraws validation and commitment
+  (TRT-6). Progress is the owner's to report (TRT-7). An approver must hold the
+  authority to approve (TRT-8).
+- **Threat models** (`threat_model: [AppSec_Lead, AppSec_Engineer]`, plus the
+  model's own system owner). A sign-off covers what was signed (TINV-13). An
+  accepted scenario records who accepted it.
+- **Compliance.** Coverage links need an assessor, adoption an approver, and an
+  asset's compliance scope follows the asset edit rule.
+- **Scheduled jobs** run on demand for Admin, CISO and GRC Engineer only.
+
+**If you keep your own `governance.yml`, add `permissions.edit.policy`,
+`permissions.edit.treatment` and `permissions.edit.threat_model` before
+upgrading.** The API validates the file at boot and will not start without them.
+
+### Security: three ways round a gate, closed
+
+- **The treatment decision is made in the Treatment phase only (DEC-1).** It
+  could be rewritten in any phase. Switching Mitigate to Transfer mid-treatment
+  made "all treatments complete" pass, and switching to Avoid in Monitoring let
+  a High risk be closed on one line of text. Changing it after the readout is
+  now a transition back to Treatment, with a reason, and the readout is held
+  again (DEC-2, `GATE_TREATMENT_REVISED`). This adds three transitions.
+- **Governance approval of a residual is recorded by the approver
+  (RESIDUAL.4).** It was a box the analyst ticked. The risk's own owner, or the
+  CISO, now records it in person, with a name and a time.
+- **A finished record stays finished (PERM-7).** Closed risks, completed
+  treatments and decommissioned deployments accepted edits, and a
+  decommissioned deployment could be decommissioned again, re-running its
+  cascades. The engine now refuses both.
+
+### Security: accounts
+
+- **A CISO could reset the only Admin's password and sign in as them.** An
+  Admin's password is now reset only by an Admin (USR-8).
+- **A password reset left existing sessions valid for up to twelve hours.** A
+  reset or change now ends them.
+- People change their own password with the current one (`POST /auth/password`).
+- A deactivated person can no longer be named as an owner (USR-4).
+- Signing in takes the same time whether or not the account exists.
+
+### Fixed
+
+- An effectiveness review could complete on a pass recorded before a later
+  failure (REV-2).
+- Unlinking a control from a risk skipped the invariants, leaving a residual
+  nothing justified (RINV-9).
+- Renewing an acceptance early never counted towards the renewal cap.
+- Naming a treatment's owner as Risk Owner afterwards got round SEP-2.
+
+### Changed: behaviour you will notice
+
+- Admin and CISO no longer edit policies, treatments or threat models unless you
+  add them to the lists. They keep their approvals and transitions.
+- A permission refusal on a route is `403` with rule `PERM-6`. Some refusals
+  that were `409` are now `403`.
+- Requesting a treatment approval needs a named approver.
+- Migration `e8a1c5d27b94` adds five nullable columns. No data is changed.
+
 ### Added: users and roles (USR-1 to USR-7)
 
 Users could be created and changed through the API, but there was no screen,

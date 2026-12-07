@@ -8,6 +8,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from app.core import authz
 from app.core.security import CurrentUser, DbSession
 from app.modules.review.machine import CONTROL_REVIEW_MACHINE
 from app.modules.review.models import ControlReview
@@ -50,7 +51,7 @@ def get_review(review_id: str, session: DbSession, user: CurrentUser) -> dict[st
     return svc.detail(svc.get(review_id))
 
 
-@router.post("/{review_id}/transition")
+@router.post("/{review_id}/transition", dependencies=[authz.gate(CONTROL_REVIEW_MACHINE)])
 def transition_review(
     review_id: str, payload: TransitionRequest, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:

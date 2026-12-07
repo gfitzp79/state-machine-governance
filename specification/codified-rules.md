@@ -1,6 +1,6 @@
 # GRC Codified Rules Engine: Unified Specification Template
 
-**Version:** 2.5-template | **License:** CC BY 4.0
+**Version:** 2.6-template | **License:** CC BY 4.0
 **Purpose:** Machine-parseable rule set for governance, risk, and compliance platforms. Covers the risk management lifecycle, control management hierarchy, and policy governance layer as a single integrated specification. Designed for organisations to adapt to their own frameworks, appetite statements, and regulatory obligations.
 
 > **How to use this document:** Replace all `[ORGANISATION]` placeholders and review every `[CUSTOMISE]` block against your own governance framework, regulatory requirements, and risk appetite. Parameters marked `RECOMMENDED` reflect industry best practice from ISO 27005, NIST RMF, NIST CSF, and SOC 2/COSO. SLA defaults are aligned to regulated financial services expectations. Adjust thresholds to match your operating environment.
@@ -187,6 +187,10 @@ RULE PERM-1: a record's content is changed only by the roles configured for it
   risk     -> Risk_Analyst
   control  -> Control_Analyst          # objectives, activities, deployments, CE
   asset    -> Control_Analyst, and the asset's own named System_Owner
+  policy   -> Policy_Owner             # never the approver (PINV-5)
+  treatment -> Risk_Analyst            # the plan; its owner reports progress
+  threat_model -> AppSec_Lead, AppSec_Engineer, and the model's own named
+                  System_Owner
 RULE PERM-2: transitions are governed by each gate's own roles (section 1.x),
              and approvals by ROLE-4. Neither is an edit
 RULE PERM-3: some acts belong to a named person, not a role, and are theirs
@@ -197,7 +201,27 @@ RULE PERM-4: raising a risk is open to everyone. Intake is triage, and the
 RULE PERM-5: a control test result is evidence about a control, not an edit to
              it. Independent testers (internal audit, AppSec) record results on
              controls they may not edit
+RULE PERM-6: every write names who may make it, and the default is refusal. A
+             write with no stated rule is a defect in the build, not an open
+             door: the platform does not start with one. The few writes open
+             to every signed-in user (raising a risk, discussion, requesting
+             an exception, a person's own password and notifications) are
+             listed, each with its reason
+RULE PERM-7: a record in a final state is not edited: a closed risk, a
+             completed or cancelled treatment, a deprecated policy, a
+             decommissioned deployment, an abandoned threat model. Leaving a
+             final state is a transition (reopening a risk), audited as one.
+             No transition leads from a state to itself
 ```
+
+**Why refusal has to be the default.** PERM-1 was written for risks, controls
+and assets, and enforced inside each service method that remembered to ask. The
+methods nobody annotated behaved exactly like methods that needed no check, so
+policies, exceptions, treatments, threat models and compliance links stayed
+open to every signed-in user, an Auditor included, and no test noticed, because
+there is nothing to observe in a check that is not there. PERM-6 turns the
+omission into something that fails: the rule is declared where the write is
+declared, and an undeclared write stops the build.
 
 **Why edits need their own rule.** Roles used to gate transitions and nothing
 else. Anyone signed in could rewrite a risk's statement, change its owners, set
@@ -245,6 +269,10 @@ RULE USR-5: an account is deleted only if it has left no trace: it never
 RULE USR-6: the last active Admin keeps the role and stays active
 RULE USR-7: every change to an account is audited. A password is stored
             only as its hash and never reaches the audit trail
+RULE USR-8: setting a password is the power to sign in as that person, so it
+            follows USR-1: an Admin's password is reset only by an Admin, and
+            nobody resets their own (they change it, with the current one).
+            A reset or a change ends every session the account had
 ```
 
 **Why leaving needs a rule.** Owner fields name people, and the invariants
@@ -524,7 +552,23 @@ TREATMENT_DECISIONS := {
   Transfer:  shift financial/operational impact to third party    → REQUIRES documented_rationale
   Avoid:     eliminate activity creating the risk                 → REQUIRES documented_rationale
 }
+
+RULE DEC-1: the treatment decision is made in the Treatment phase and nowhere
+            else. It is what the readout presents and the Risk Owner confirms,
+            and the gates after it read it (RESIDUAL.1, GATE_CLOSURE.3)
+RULE DEC-2: changing it after the readout is a transition back to Treatment
+            (GATE_TREATMENT_REVISED), with a reason. The readout confirmation
+            and the residual gate conditions are withdrawn, the residual
+            re-locks, and the readout is held again on the new decision
 ```
+
+**Why the decision cannot be an editable field.** While it was, a gate that
+read it could be passed by rewriting it. Switching Mitigate to Transfer with a
+treatment still running made "all treatments complete" true. Switching to
+Avoid in Monitoring made a High risk closable on one line of text, which is
+the closure APT-2 exists to refuse. Each change was a permitted edit by the
+right role. The defect was that a decision the owner had confirmed could be
+replaced without the owner.
 
 ### §5.2 Treatment Design Workflow
 
@@ -550,6 +594,19 @@ CONSTRAINT: treatments CANNOT be presented at governance readout without:
   - Treatment Owner commitment confirmed
   - Control framework mapping documented (if Mitigate decision)
   - Control Owner and Operator acknowledgement (if new or modified control required)
+
+RULE TRT-6: the plan (what, by when, at what effort, to what effect) is
+            written while the treatment is Proposed. A change to it withdraws
+            any feasibility validation and owner commitment already given.
+            After Proposed it is frozen: a new deadline is a date extension,
+            approved; anything else is a new treatment
+RULE TRT-7: progress and evidence are reported by the treatment's own owner
+RULE TRT-8: an approval is decided by a Risk_Owner, a Risk_Stakeholder or the
+            CISO, who is neither the requester nor the treatment owner. The
+            requester names who decides; they cannot name somebody without
+            that authority. Each approval answers one question: approval to
+            proceed does not move a date, and a date extension does not
+            approve the treatment
 ```
 
 ### §5.3 Treatment SLAs
@@ -922,10 +979,11 @@ CONTROL_REVIEW_STATES: Open, Completed, Cancelled
 RULE REV-1: a deployment repaired back to Active (Degraded -> Active,
             Failed -> Active) opens exactly one effectiveness review, due
             within [CUSTOMISE: 10] days, assigned to the roles in PERM-1 control
-RULE REV-2: a review completes only on a passing test recorded AFTER it opened,
-            with the deployment live and rated above CE-Unvalidated with
-            evidence. The remediation assessment that let it return (DL-4) is
-            not a test
+RULE REV-2: a review completes only when the deployment's MOST RECENT test
+            is a pass recorded AFTER the review opened, with the deployment
+            live and rated above CE-Unvalidated with evidence. A pass from
+            before a later failure does not count, and the remediation
+            assessment that let it return (DL-4) is not a test
 RULE REV-3: completion prompts everything that depends on the control to
             re-assess, in the terms of its own lifecycle:
               linked risks in scope       -> flagged Control_Recovered; analyst
@@ -1045,6 +1103,11 @@ EXCEPTION_RULES:
   RULE PE-3: systemic/prolonged → MUST promote to risk register
   RULE PE-4: expiry within 30d → notify Policy_Owner + requestor
   RULE PE-5: expired without renewal → governance_gap; notify CISO
+  RULE PE-6: a request is corrected by its requester, while Requested. What was
+             approved or rejected is not edited afterwards, its expiry least
+             of all
+  RULE PE-7: an exception is decided by somebody other than its requester.
+             Expiry is the platform's act on the date; nobody expires one by hand
 ```
 
 ---
@@ -1061,6 +1124,11 @@ BLOCKING RULES:
   RULE PL-2: Deprecated BLOCKED if linked risks ≥ Moderate
   RULE PL-3: Under_Revision remains enforceable
   RULE PL-4: new version REQUIRES increment + change_summary
+  RULE PL-5: an approval covers the text approved. Editing the text before the
+             policy is Active voids the approval, and opening a revision clears
+             it: every version is approved in its own right (PINV-5)
+  RULE PL-6: the text of an Approved or Active policy is frozen. To change it,
+             open a revision
 
 REVIEW TRIGGERS: regulatory change, incident, audit finding, >5 exceptions, linked risk → Critical/High
 ```
@@ -1236,6 +1304,14 @@ INVARIANT TINV-3: Medium, High, or Critical threat scenarios CANNOT be "Accepted
 INVARIANT TINV-4: Full Mitigation of a threat scenario REQUIRES an active, linked control_deployment. 
 INVARIANT TINV-5: Low severity threat scenario accepted locally MUST carry a time-bound acceptance_expiry (max 12 months). Re-evaluation required on expiry. Equivalent to RINV-4 for risk-layer acceptance.
 RULE TM-PARTIAL: threat_scenario.status CANNOT be set to Mitigated if any threat_mitigation_links row for that scenario carries effectiveness_assurance = Partially_Mitigated. Scenario remains Identified. A distinct UI state "Partially Mitigated" may be derived for display purposes from the link table but is not a database status value.
+
+RULE TINV-13: a sign-off covers what was signed. Changing a scenario, a
+              component, a mitigation, an acceptance, a promotion or an owner
+              after a signature clears both signatures and says why. On an
+              Active model it also returns the model to Review
+RULE TM-OWN:  who owns a threat model is changed by the roles in PERM-1, not
+              by its system owner
+RULE (ROLE-4): a locally accepted scenario records who accepted it, and when
 
 VIOLATION(TINV-*) → Blocks state transition.
 ```

@@ -6,8 +6,9 @@ from datetime import date
 from typing import Any
 
 from fastapi import APIRouter
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
+from app.core import authz
 from app.core.errors import NotFound
 from app.core.governance import governance
 from app.core.security import CurrentUser, DbSession
@@ -25,6 +26,11 @@ router = APIRouter(prefix="/threat-models", tags=["threat models"])
 
 
 class ModelCreate(BaseModel):
+    # extra="forbid" on every request body here: an unknown field is dropped
+    # silently by default, so a client sending `status` or `accepted_by` would
+    # get 200 and believe it had been recorded.
+    model_config = ConfigDict(extra="forbid")
+
     title: str = Field(min_length=3, max_length=300)
     attack_surface_id: str
     system_owner_id: str
@@ -34,6 +40,8 @@ class ModelCreate(BaseModel):
 
 
 class ModelUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     title: str | None = None
     description: str | None = None
     appsec_partner_id: str | None = None
@@ -41,6 +49,8 @@ class ModelUpdate(BaseModel):
 
 
 class ComponentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: str
     component_type: str
     description: str | None = None
@@ -54,6 +64,8 @@ class ComponentCreate(BaseModel):
 
 
 class ComponentUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: str | None = None
     component_type: str | None = None
     description: str | None = None
@@ -67,6 +79,8 @@ class ComponentUpdate(BaseModel):
 
 
 class ScenarioUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     description: str | None = None
     category: str | None = None
     inherent_severity: str | None = None
@@ -76,11 +90,15 @@ class ScenarioUpdate(BaseModel):
 
 
 class CommentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     body: str
     parent_comment_id: str | None = None
 
 
 class EvidenceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     title: str
     evidence_ref: str
     evidence_type: str | None = None
@@ -90,16 +108,22 @@ class EvidenceRequest(BaseModel):
 
 
 class RiskLinkRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     risk_id: str
     link_type: str = "Represents"
     rationale: str | None = None
 
 
 class ReopenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     rationale: str
 
 
 class ScenarioCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     component_id: str
     category: str
     description: str
@@ -108,16 +132,22 @@ class ScenarioCreate(BaseModel):
 
 
 class MitigateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     deployment_id: str
     effectiveness_assurance: str = "Fully_Mitigated"
 
 
 class AcceptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     acceptance_expiry: date
     acceptance_rationale: str
 
 
 class PromoteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     title: str | None = None
     cause: str | None = None
     threat_event: str | None = None
@@ -130,10 +160,14 @@ class PromoteRequest(BaseModel):
 
 
 class SignoffRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     as_role: str  # "appsec" or "owner"
 
 
 class TransitionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     target: str
     reason: str | None = None
 
@@ -142,11 +176,22 @@ def _svc(session, user) -> ThreatModelService:
     return ThreatModelService(session, user.id, user.role_names)
 
 
-def _scenario(session, scenario_id: str) -> ThreatScenario:
+def _scenario(session, tm, scenario_id: str) -> ThreatScenario:
+    """The scenario, but only as part of the model named in the URL.
+
+    A scenario id from another model used to be accepted here, so the model in
+    the path was whichever one the caller liked and the permission check on it
+    said nothing about the record being changed.
+    """
     scenario = session.get(ThreatScenario, scenario_id)
-    if scenario is None:
+    if scenario is None or scenario.threat_model_id != tm.id:
         raise NotFound("threat scenario not found")
     return scenario
+
+
+# PERM-6. The model's own named system owner may edit it, so System_Owner
+# passes the coarse guard; the service then admits only that one person.
+_EDIT = authz.editors("threat_model", "System_Owner")
 
 
 @router.get("")
@@ -159,7 +204,7 @@ def list_models(
     return rows
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, dependencies=[authz.editors("threat_model")])
 def create_model(payload: ModelCreate, session: DbSession, user: CurrentUser) -> dict[str, Any]:
     svc = _svc(session, user)
     return svc.detail(svc.create_model(payload.model_dump(exclude_none=True)))
@@ -205,18 +250,17 @@ def get_model(model_id: str, session: DbSession, user: CurrentUser) -> dict[str,
     return svc.detail(svc.get(model_id))
 
 
-@router.patch("/{model_id}")
+@router.patch("/{model_id}", dependencies=[_EDIT])
 def update_model(
     model_id: str, payload: ModelUpdate, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
     svc = _svc(session, user)
     tm = svc.get(model_id)
-    svc.apply(tm, payload.model_dump(exclude_unset=True))
-    session.commit()
+    svc.update_model(tm, payload.model_dump(exclude_unset=True))
     return svc.detail(tm)
 
 
-@router.post("/{model_id}/components", status_code=201)
+@router.post("/{model_id}/components", status_code=201, dependencies=[_EDIT])
 def add_component(
     model_id: str, payload: ComponentCreate, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -226,7 +270,7 @@ def add_component(
     return svc.detail(tm)
 
 
-@router.delete("/{model_id}/components/{component_id}")
+@router.delete("/{model_id}/components/{component_id}", dependencies=[_EDIT])
 def delete_component(
     model_id: str, component_id: str, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -247,7 +291,7 @@ def model_context(model_id: str, session: DbSession, user: CurrentUser) -> dict[
     return svc.environment(svc.get(model_id))
 
 
-@router.patch("/{model_id}/components/{component_id}")
+@router.patch("/{model_id}/components/{component_id}", dependencies=[_EDIT])
 def update_component(
     model_id: str,
     component_id: str,
@@ -261,7 +305,7 @@ def update_component(
     return svc.detail(tm)
 
 
-@router.patch("/{model_id}/scenarios/{scenario_id}")
+@router.patch("/{model_id}/scenarios/{scenario_id}", dependencies=[_EDIT])
 def update_scenario(
     model_id: str,
     scenario_id: str,
@@ -271,11 +315,11 @@ def update_scenario(
 ) -> dict[str, Any]:
     svc = _svc(session, user)
     tm = svc.get(model_id)
-    svc.update_scenario(_scenario(session, scenario_id), payload.model_dump(exclude_unset=True))
+    svc.update_scenario(_scenario(session, tm, scenario_id), payload.model_dump(exclude_unset=True))
     return svc.detail(tm)
 
 
-@router.post("/{model_id}/scenarios/{scenario_id}/reopen")
+@router.post("/{model_id}/scenarios/{scenario_id}/reopen", dependencies=[_EDIT])
 def reopen_scenario(
     model_id: str,
     scenario_id: str,
@@ -285,11 +329,11 @@ def reopen_scenario(
 ) -> dict[str, Any]:
     svc = _svc(session, user)
     tm = svc.get(model_id)
-    svc.reopen_scenario(_scenario(session, scenario_id), payload.rationale)
+    svc.reopen_scenario(_scenario(session, tm, scenario_id), payload.rationale)
     return svc.detail(tm)
 
 
-@router.delete("/{model_id}/scenarios/{scenario_id}/mitigations/{link_id}")
+@router.delete("/{model_id}/scenarios/{scenario_id}/mitigations/{link_id}", dependencies=[_EDIT])
 def unlink_mitigation(
     model_id: str,
     scenario_id: str,
@@ -299,11 +343,17 @@ def unlink_mitigation(
 ) -> dict[str, Any]:
     svc = _svc(session, user)
     tm = svc.get(model_id)
-    svc.unlink_mitigation(_scenario(session, scenario_id), link_id)
+    svc.unlink_mitigation(_scenario(session, tm, scenario_id), link_id)
     return svc.detail(tm)
 
 
-@router.post("/{model_id}/scenarios/{scenario_id}/comments", status_code=201)
+@router.post(
+    "/{model_id}/scenarios/{scenario_id}/comments",
+    status_code=201,
+    dependencies=[
+        authz.anyone("discussion on a threat scenario is open to every signed-in user")
+    ],
+)
 def add_scenario_comment(
     model_id: str,
     scenario_id: str,
@@ -313,11 +363,11 @@ def add_scenario_comment(
 ) -> dict[str, Any]:
     svc = _svc(session, user)
     tm = svc.get(model_id)
-    svc.add_comment(_scenario(session, scenario_id), payload.body, payload.parent_comment_id)
+    svc.add_comment(_scenario(session, tm, scenario_id), payload.body, payload.parent_comment_id)
     return svc.detail(tm)
 
 
-@router.post("/{model_id}/scenarios/{scenario_id}/evidence", status_code=201)
+@router.post("/{model_id}/scenarios/{scenario_id}/evidence", status_code=201, dependencies=[_EDIT])
 def add_scenario_evidence(
     model_id: str,
     scenario_id: str,
@@ -329,11 +379,11 @@ def add_scenario_evidence(
     correction supersedes rather than rewrites (TINV-10)."""
     svc = _svc(session, user)
     tm = svc.get(model_id)
-    svc.add_evidence(_scenario(session, scenario_id), payload.model_dump(exclude_none=True))
+    svc.add_evidence(_scenario(session, tm, scenario_id), payload.model_dump(exclude_none=True))
     return svc.detail(tm)
 
 
-@router.post("/{model_id}/scenarios/{scenario_id}/risks", status_code=201)
+@router.post("/{model_id}/scenarios/{scenario_id}/risks", status_code=201, dependencies=[_EDIT])
 def link_scenario_risk(
     model_id: str,
     scenario_id: str,
@@ -345,7 +395,7 @@ def link_scenario_risk(
     svc = _svc(session, user)
     tm = svc.get(model_id)
     svc.link_risk(
-        _scenario(session, scenario_id),
+        _scenario(session, tm, scenario_id),
         payload.risk_id,
         payload.link_type,
         payload.rationale,
@@ -353,7 +403,7 @@ def link_scenario_risk(
     return svc.detail(tm)
 
 
-@router.delete("/{model_id}/scenarios/{scenario_id}/risks/{link_id}")
+@router.delete("/{model_id}/scenarios/{scenario_id}/risks/{link_id}", dependencies=[_EDIT])
 def unlink_scenario_risk(
     model_id: str,
     scenario_id: str,
@@ -363,11 +413,11 @@ def unlink_scenario_risk(
 ) -> dict[str, Any]:
     svc = _svc(session, user)
     tm = svc.get(model_id)
-    svc.unlink_risk(_scenario(session, scenario_id), link_id)
+    svc.unlink_risk(_scenario(session, tm, scenario_id), link_id)
     return svc.detail(tm)
 
 
-@router.post("/{model_id}/scenarios", status_code=201)
+@router.post("/{model_id}/scenarios", status_code=201, dependencies=[_EDIT])
 def add_scenario(
     model_id: str, payload: ScenarioCreate, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -377,7 +427,7 @@ def add_scenario(
     return svc.detail(tm)
 
 
-@router.post("/{model_id}/scenarios/{scenario_id}/mitigate")
+@router.post("/{model_id}/scenarios/{scenario_id}/mitigate", dependencies=[_EDIT])
 def mitigate_scenario(
     model_id: str,
     scenario_id: str,
@@ -388,14 +438,14 @@ def mitigate_scenario(
     svc = _svc(session, user)
     tm = svc.get(model_id)
     svc.mitigate(
-        _scenario(session, scenario_id),
+        _scenario(session, tm, scenario_id),
         payload.deployment_id,
         payload.effectiveness_assurance,
     )
     return svc.detail(tm)
 
 
-@router.post("/{model_id}/scenarios/{scenario_id}/accept")
+@router.post("/{model_id}/scenarios/{scenario_id}/accept", dependencies=[_EDIT])
 def accept_scenario(
     model_id: str,
     scenario_id: str,
@@ -406,14 +456,14 @@ def accept_scenario(
     svc = _svc(session, user)
     tm = svc.get(model_id)
     svc.accept_locally(
-        _scenario(session, scenario_id),
+        _scenario(session, tm, scenario_id),
         payload.acceptance_expiry,
         payload.acceptance_rationale,
     )
     return svc.detail(tm)
 
 
-@router.post("/{model_id}/scenarios/{scenario_id}/promote")
+@router.post("/{model_id}/scenarios/{scenario_id}/promote", dependencies=[_EDIT])
 def promote_scenario(
     model_id: str,
     scenario_id: str,
@@ -424,7 +474,7 @@ def promote_scenario(
     svc = _svc(session, user)
     tm = svc.get(model_id)
     risk = svc.promote_to_risk(
-        _scenario(session, scenario_id), payload.model_dump(exclude_none=True)
+        _scenario(session, tm, scenario_id), payload.model_dump(exclude_none=True)
     )
     return {
         "promoted_risk": {"id": risk.id, "reference": risk.reference, "title": risk.title},
@@ -432,7 +482,21 @@ def promote_scenario(
     }
 
 
-@router.post("/{model_id}/signoff")
+# TINV-2 decides which signature a caller may give. These are the only roles
+# that could ever give one: AppSec for the AppSec signature, the named System
+# Owner for the owner signature, and Admin, which the rule admits for both.
+@router.post(
+    "/{model_id}/signoff",
+    dependencies=[
+        authz.roles(
+            "signing off a threat model",
+            "AppSec_Lead",
+            "AppSec_Engineer",
+            "System_Owner",
+            "Admin",
+        )
+    ],
+)
 def sign_off(
     model_id: str, payload: SignoffRequest, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:
@@ -442,7 +506,7 @@ def sign_off(
     return svc.detail(tm)
 
 
-@router.post("/{model_id}/transition")
+@router.post("/{model_id}/transition", dependencies=[authz.gate(THREAT_MODEL_MACHINE)])
 def transition_model(
     model_id: str, payload: TransitionRequest, session: DbSession, user: CurrentUser
 ) -> dict[str, Any]:

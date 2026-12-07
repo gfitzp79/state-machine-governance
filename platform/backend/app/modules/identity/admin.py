@@ -21,7 +21,7 @@ from sqlalchemy import String, Text, func, select
 
 from app.core.errors import Conflict, Forbidden, NotFound
 from app.core.ownership import ADMIN
-from app.core.security import hash_password
+from app.core.security import hash_password, stamp_credentials_changed
 from app.engine import AuditTrail
 from app.modules.identity.models import APP_ROLES, SENIORITY, AuditLog, Notification, User, UserRole
 
@@ -297,11 +297,23 @@ class UserAdmin:
         return target
 
     def reset_password(self, user_id: str, password: str) -> None:
+        """USR-8. Setting someone's password is the power to sign in as them,
+        so it follows the same rule as granting the role they hold: a CISO
+        could reset the only Admin's password, sign in as the Admin and grant
+        themselves Admin, which USR-1 says only an Admin can do."""
         self._require_manager()
         target = self._get(user_id)
+        if target.id == self.actor.id:
+            raise Forbidden(
+                "USR-8: change your own password with your current one, under your "
+                "account. Resetting is for somebody else's."
+            )
+        if ADMIN in target.role_names and not self.actor.has_role(ADMIN):
+            raise Forbidden("USR-8: only an Admin resets the password of an Admin")
         target.password_hash = hash_password(password)
+        stamp_credentials_changed(target)
         # The password itself is never written anywhere but its hash.
-        self._audit(target.id, "PASSWORD_RESET", {})
+        self._audit(target.id, "PASSWORD_RESET", {"sessions_ended": True})
         self.session.flush()
 
     def delete(self, user_id: str) -> dict[str, Any]:
