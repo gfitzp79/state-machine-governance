@@ -13,6 +13,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed: the smoke test stopped passing on 1 November 2026
+
+The suite hard-coded acceptance and exception expiry dates. When the first of
+them passed, the platform refused an acceptance that had already expired
+(RINV-11), which is the platform being right, and five checks failed. Nobody
+saw it for five weeks, because CI only ran on a push. Every date is now a
+number of days from today, and CI also runs nightly.
+
+### Security: dependency upgrades
+
+- PyJWT 2.13.0 to 2.15.1, clearing 13 advisories. Most concern key handling the
+  platform does not use (it signs with one pinned HS256 secret), but two are
+  denial-of-service faults in parsing a token before it is verified, which any
+  caller can reach.
+- react-router 7.18.4 to 7.18.7 (two high-severity advisories), plus Vite and
+  source-map-js through `npm audit fix`. `npm audit` reports no vulnerabilities.
+
 ---
 
 ## [0.3.0] - Tested the way a business uses it

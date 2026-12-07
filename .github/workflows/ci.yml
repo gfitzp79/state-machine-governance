@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Nightly, so a failure that needs no commit to appear is seen the next
+  # morning. The suite once began failing on the day a hard-coded date passed,
+  # and nobody knew for five weeks because nothing had been pushed.
+  schedule:
+    - cron: '17 4 * * *'
 
 permissions:
   contents: read
