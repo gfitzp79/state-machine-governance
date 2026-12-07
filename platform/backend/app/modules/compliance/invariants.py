@@ -18,10 +18,9 @@ from __future__ import annotations
 from datetime import date
 
 from app.core.governance import governance
-from app.engine import BOTH, SCHEMA, SERVICE, Invariant, invariants
+from app.engine import BOTH, SERVICE, Invariant, invariants
 from app.modules.compliance.models import (
     ComplianceFramework,
-    ComplianceRequirement,
     ControlRequirementLink,
     RequirementAssessment,
 )

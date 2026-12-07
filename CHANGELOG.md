@@ -139,6 +139,50 @@ allocated one at a time, so concurrent creates no longer collide.
 - An error inside a rule is logged and no longer returned to the caller, where
   it could include the SQL statement.
 
+### Security: FastAPI 0.165 and Starlette 1.10
+
+`pip-audit`, new in CI, found seven advisories in Starlette 0.41.3 that
+Dependabot had not raised, because it is an indirect dependency. FastAPI moves
+from 0.115.6 to 0.165.2 and Starlette is now pinned. The upgrade changed how
+included routers are stored, and the permission check then found no routes at
+all. It now walks the routers themselves and cross-checks against the API's own
+schema, so finding too few routes fails the start rather than passing it.
+
+### Changed: CI
+
+- The business-scenario harness runs on every build. It found the defects the
+  rule tests missed, and it was not in CI.
+- New jobs: a Python lint (`ruff`, undefined names and unused imports) and a
+  dependency audit (`pip-audit`, `npm audit`). The audit is not a required
+  check, so an advisory published overnight is seen without blocking unrelated
+  work.
+- Dependabot is configured for pip, npm, Docker and Actions.
+- Actions are pinned to commits. A newer push cancels the older run.
+- The smoke test compares the live invariant catalogue and cascade registry with
+  the code exactly. It accepted "at least 46" and "at least 24" while the
+  README said 65 and 30.
+
+### Fixed: interface
+
+- **A page that failed to load span for ever.** A mistyped address, a deleted
+  record and an unreachable API all looked like "still loading". The loader now
+  says what happened and offers a retry, and one failing component no longer
+  blanks the application.
+- **A double click could submit twice.** An identical write made while the
+  first is in flight now joins it.
+- **Dialogs and form fields work with a keyboard and a screen reader.** A
+  dialog takes focus, keeps Tab inside, closes on Escape and returns focus.
+  Every field's label is joined to its control. Tabs and toasts are announced.
+- A refusal message stays until dismissed. It vanished after nine seconds.
+- Rating colours and the score preview follow the configured bands. They used
+  a copy of the shipped boundaries.
+- The browser no longer shows the previous release after an upgrade
+  (`index.html` is not cached).
+- The sign-in page lists the demo accounts only where demo data exists, and no
+  longer ships a filled-in password.
+- Roles in the menu follow the server, not what they were at sign-in.
+- The audit page can load older entries. It stopped at the newest 300.
+
 ### Changed: behaviour you will notice
 
 - Admin and CISO no longer edit policies, treatments or threat models unless you

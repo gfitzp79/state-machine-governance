@@ -29,7 +29,6 @@ from app.core.model_base import utcnow
 from app.core.security import hash_password
 from app.modules.compliance.models import (
     ComplianceFramework,
-    ComplianceRequirement,
     ControlRequirementLink,
     RequirementAssessment,
 )

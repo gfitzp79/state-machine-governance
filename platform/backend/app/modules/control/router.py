@@ -29,7 +29,6 @@ from app.modules.control.service import (
     DeploymentService,
     ObjectiveService,
     summarise_activity,
-    summarise_deployment,
     summarise_objective,
 )
 

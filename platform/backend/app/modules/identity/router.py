@@ -31,7 +31,6 @@ from app.modules.identity.models import (
     AuditLog,
     Notification,
     User,
-    UserRole,
 )
 
 router = APIRouter(tags=["identity"])
@@ -295,15 +294,19 @@ def audit(
     entity_type: str | None = None,
     entity_id: str | None = None,
     limit: int = Query(100, le=500),
+    offset: int = Query(0, ge=0),
 ) -> list[dict[str, Any]]:
     """The audit trail is append-only at the database layer, so this is a read of
-    what actually happened rather than a reconstruction."""
+    what actually happened rather than a reconstruction. `offset` pages back
+    through it: the newest rows were once the only ones anybody could reach."""
     stmt = select(AuditLog)
     if entity_type:
         stmt = stmt.where(AuditLog.entity_type == entity_type)
     if entity_id:
         stmt = stmt.where(AuditLog.entity_id == entity_id)
-    rows = session.execute(stmt.order_by(AuditLog.created_at.desc()).limit(limit)).scalars()
+    rows = session.execute(
+        stmt.order_by(AuditLog.created_at.desc(), AuditLog.id).offset(offset).limit(limit)
+    ).scalars()
     users = {u.id: u.full_name for u in session.execute(select(User)).scalars()}
     return [
         {

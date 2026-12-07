@@ -12,7 +12,7 @@ from app.core import authz
 from app.core.governance import TREATMENT_STRATEGIES, governance
 from app.core.security import CurrentUser, DbSession
 from app.modules.risk.machine import RISK_MACHINE
-from app.modules.risk.models import INTAKE_SOURCES, RISK_TIERS, Risk
+from app.modules.risk.models import INTAKE_SOURCES, RISK_TIERS
 from app.modules.risk.service import RiskService, summarise
 
 router = APIRouter(prefix="/risks", tags=["risks"])

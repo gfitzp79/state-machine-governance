@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from typing import Any
 
-from app.core.errors import Conflict, DomainError, Forbidden, NotFound
+from app.core.errors import Conflict, Forbidden, NotFound
 from app.core.governance import governance
 from app.core.service import LifecycleService
 from app.engine import AuditTrail
@@ -268,7 +268,6 @@ class RiskService(LifecycleService[Risk]):
         refused, and the whole operation rolls back.
         """
         self.require_edit(entity=risk)
-        from app.modules.risk.models import RiskAssetLink
 
         link = next(
             (l for l in risk.asset_links if l.attack_surface_id == attack_surface_id), None

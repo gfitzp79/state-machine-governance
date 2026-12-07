@@ -18,8 +18,8 @@ const DEMO = [
 export default function Login() {
   const navigate = useNavigate()
   const config = useConfig()
-  const [email, setEmail] = useState('analyst@example.com')
-  const [password, setPassword] = useState('changeme123')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -98,6 +98,9 @@ export default function Login() {
             </button>
           </form>
 
+          {/* Only where the demo data was seeded. This panel, and a filled-in
+              password, used to ship in every build, production included. */}
+          {config?.demo && (
           <div className="mt-8 rounded-xl border bg-surface-sunken p-4">
             <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
               Demo accounts
@@ -122,6 +125,7 @@ export default function Login() {
               Password for all demo accounts: <span className="mono">changeme123</span>
             </p>
           </div>
+          )}
         </div>
       </div>
 

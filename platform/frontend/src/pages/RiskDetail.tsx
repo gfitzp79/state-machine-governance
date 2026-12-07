@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { AlertTriangle, ArrowLeft, Link2, Lock, Plus, Send, Unlock, X } from 'lucide-react'
 import { api, ApiError, getStoredUser } from '../lib/api'
+import { ratingFor, useGovernance } from '../lib/config'
 import { editRolesHint } from '../lib/permissions'
 import { PageHeader } from '../components/Layout'
 import { PersonSelect } from '../components/people'
@@ -810,8 +811,7 @@ function ScoreForm({
   }, [impact, likelihood, impactRationale, likelihoodRationale])
 
   const score = i * l
-  const rating =
-    score >= 20 ? 'Critical' : score >= 15 ? 'High' : score >= 10 ? 'Moderate' : score >= 5 ? 'Moderate-Low' : 'Low'
+  const rating = ratingFor(score, useGovernance()?.rating_bands)
 
   return (
     <div className="space-y-4">

@@ -11,7 +11,6 @@ present. The reverse edge exists because a control failure strips those signatur
 
 from __future__ import annotations
 
-from app.core.governance import governance
 from app.engine import Precondition, StateMachine, Transition, TransitionContext
 from app.modules.threat.models import THREAT_MODEL_STATES, ThreatModel
 

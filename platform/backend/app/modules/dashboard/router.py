@@ -10,10 +10,11 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter
 from sqlalchemy import select
 
 from app.core import authz
+from app.core.config import settings
 from app.core.governance import governance
 from app.core.security import CurrentUser, DbSession
 from app.engine import cascades, invariants
@@ -181,7 +182,10 @@ def public_config() -> dict[str, Any]:
             "name": governance.organisation_name,
             "short_name": governance.organisation_short_name,
             "tagline": governance.organisation_tagline,
-        }
+        },
+        # Whether the sign-in page may list the demo accounts. They exist only
+        # where the demo data was seeded, which production refuses.
+        "demo": bool(settings.seed_demo_data and settings.is_development),
     }
 
 
@@ -249,10 +253,10 @@ def scoring_model(user: CurrentUser) -> dict[str, Any]:
 
 
 @router.get("/engine/permissions")
-def permissions(request: Request, user: CurrentUser) -> list[dict[str, Any]]:
+def permissions(user: CurrentUser) -> list[dict[str, Any]]:
     """Every route that writes, and who may call it (PERM-6). Read from the
     running application, so it is the rule in force rather than a description."""
-    return authz.permission_map(request.app)
+    return authz.permission_map()
 
 
 # The jobs act with the platform's own authority: they expire exceptions, lock

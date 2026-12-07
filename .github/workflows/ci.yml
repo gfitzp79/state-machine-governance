@@ -14,6 +14,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   platform:
     name: Platform build and enforcement tests
@@ -24,7 +29,7 @@ jobs:
         working-directory: platform
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Configure a development environment
         run: |
@@ -33,20 +38,9 @@ jobs:
           # the shipped defaults only when ENVIRONMENT is explicitly development.
           echo "ENVIRONMENT=development" >> .env
 
-      - name: Build and start the stack
-        run: docker compose up -d --build
-
-      - name: Wait for the API to become healthy
+      - name: Build and start the stack, and wait for it to be healthy
         run: |
-          for i in $(seq 1 60); do
-            if docker compose ps --format '{{.Service}} {{.Status}}' | grep -q '^api.*healthy'; then
-              echo "api healthy after ${i}s"; exit 0
-            fi
-            sleep 1
-          done
-          echo "api did not become healthy"
-          docker compose logs api
-          exit 1
+          docker compose up -d --build --wait || { docker compose logs api; exit 1; }
 
       - name: The schema came from migrations, not create_all
         run: |
@@ -92,6 +86,16 @@ jobs:
         run: |
           set -o pipefail
           docker compose exec -T api python smoke_test.py | tee /tmp/smoke_test.log
+
+      - name: Business scenarios, end to end
+        run: |
+          # Twelve scenarios drive every object through its lifecycle as the
+          # person whose job it is. This is the suite that found the defects
+          # the rule-by-rule tests missed, and it was not being run here.
+          # It needs a freshly seeded database, and exits non-zero on any FAIL.
+          docker compose down -v
+          docker compose up -d --wait
+          python3 e2e/scenarios/scenarios.py | tail -n 25
 
       - name: The UI is served
         run: |
@@ -272,8 +276,8 @@ jobs:
         working-directory: platform/frontend
 
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -288,13 +292,43 @@ jobs:
       - name: The build carries no inline script
         run: python3 ../../tools/check_no_inline_script.py dist/index.html
 
+  lint:
+    name: Python lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Undefined names, unused imports, redefinitions
+        run: |
+          pip install --quiet ruff==0.17.6
+          ruff check .
+
+  audit:
+    # Not a required check on purpose. An advisory published overnight should
+    # turn this red and be seen, not block an unrelated pull request.
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Python dependencies have no known advisories
+        run: |
+          pip install --quiet pip-audit
+          pip-audit -r platform/backend/requirements.txt
+      - name: Frontend dependencies have no high or critical advisories
+        working-directory: platform/frontend
+        run: npm audit --omit=dev --audit-level=high
+
   hygiene:
     name: Links, secrets and licence headers
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -327,7 +361,7 @@ jobs:
         run: python3 tools/check_spec_references.py
 
       - name: Secret scan
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

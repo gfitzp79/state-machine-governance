@@ -11,7 +11,7 @@ from datetime import date, timedelta
 
 from app.core import ownership
 from app.core.governance import governance
-from app.engine import BOTH, SCHEMA, SERVICE, Invariant, invariants
+from app.engine import BOTH, SERVICE, Invariant, invariants
 from app.modules.threat.models import (
     SEVERITY_ORDER,
     ThreatComponent,

@@ -1,6 +1,19 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import type { ReactNode } from 'react'
+import {
+  cloneElement,
+  Component,
+  createContext,
+  isValidElement,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import { AlertTriangle, CheckCircle2, Info, Loader2, X } from 'lucide-react'
+import { LOAD_FAILED } from '../lib/api'
 import { cx, tone, label } from '../lib/format'
 
 /* -------------------------------------------------------------- primitives */
@@ -91,11 +104,29 @@ export function Field({
   children: ReactNode
   className?: string
 }) {
+  // The label names the control. It used to sit beside it with nothing joining
+  // the two, so a screen reader announced nearly every input in the product
+  // as an unnamed "edit text". A single input, select or textarea is given an
+  // id and the label points at it; a group of controls is named as a group.
+  const id = useId()
+  const hintId = hint ? id + '-hint' : undefined
+  const single =
+    isValidElement(children) &&
+    typeof children.type === 'string' &&
+    ['input', 'select', 'textarea'].includes(children.type)
+  const child = children as ReactElement<{ id?: string; 'aria-describedby'?: string }>
+  const controlId = single ? (child.props.id ?? id) : undefined
   return (
-    <div className={className}>
-      <label className="label">{text}</label>
-      {children}
-      {hint && <p className="mt-1 text-xs text-ink-faint">{hint}</p>}
+    <div className={className} role={single ? undefined : 'group'} aria-labelledby={single ? undefined : id + '-label'}>
+      <label className="label" id={id + '-label'} htmlFor={controlId}>
+        {text}
+      </label>
+      {single ? cloneElement(child, { id: controlId, 'aria-describedby': hintId }) : children}
+      {hint && (
+        <p id={hintId} className="mt-1 text-xs text-ink-faint">
+          {hint}
+        </p>
+      )}
     </div>
   )
 }
@@ -124,12 +155,60 @@ export function Spinner({ className }: { className?: string }) {
   return <Loader2 className={cx('h-4 w-4 animate-spin', className)} />
 }
 
+/** Shown while a page waits for its first data. If a read fails while it is
+ *  showing, it says what happened and offers to try again. Every page used to
+ *  swallow the failure and leave this spinning: a mistyped address, a deleted
+ *  record and an unreachable API all looked like "still loading". */
 export function PageLoader() {
+  const [failure, setFailure] = useState<{ status: number; message: string } | null>(null)
+  useEffect(() => {
+    const onFail = (e: Event) => setFailure((e as CustomEvent).detail)
+    window.addEventListener(LOAD_FAILED, onFail)
+    return () => window.removeEventListener(LOAD_FAILED, onFail)
+  }, [])
+  if (failure) {
+    return (
+      <div role="alert" className="mx-auto mt-10 max-w-md rounded-xl border px-5 py-4 text-center">
+        <p className="text-sm font-medium text-ink">
+          {failure.status === 404 ? 'That record was not found' : 'This page could not be loaded'}
+        </p>
+        <p className="mt-1 text-xs text-ink-muted">{failure.message}</p>
+        <div className="mt-3 flex justify-center gap-2">
+          <button className="btn-ghost btn-sm" onClick={() => window.history.back()}>
+            Go back
+          </button>
+          <button className="btn-primary btn-sm" onClick={() => window.location.reload()}>
+            Try again
+          </button>
+        </div>
+      </div>
+    )
+  }
   return (
-    <div className="flex h-64 items-center justify-center text-ink-faint">
+    <div className="flex h-64 items-center justify-center text-ink-faint" role="status" aria-label="Loading">
       <Spinner className="h-6 w-6" />
     </div>
   )
+}
+
+/** One failing component should not blank the whole application. */
+export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null }
+  static getDerivedStateFromError(error: Error) {
+    return { error }
+  }
+  render() {
+    if (!this.state.error) return this.props.children
+    return (
+      <div role="alert" className="mx-auto mt-16 max-w-md rounded-xl border px-5 py-4 text-center">
+        <p className="text-sm font-medium text-ink">Something on this page failed to display</p>
+        <p className="mt-1 text-xs text-ink-muted">{String(this.state.error.message)}</p>
+        <button className="btn-primary btn-sm mt-3" onClick={() => window.location.reload()}>
+          Reload
+        </button>
+      </div>
+    )
+  }
 }
 
 export function Modal({
@@ -147,17 +226,60 @@ export function Modal({
   children: ReactNode
   wide?: boolean
 }) {
+  const titleId = useId()
+  const panel = useRef<HTMLDivElement>(null)
+  // The latest onClose without re-running the effect below, which would move
+  // the focus back to the first field every time the parent re-rendered.
+  const close = useRef(onClose)
+  close.current = onClose
+
   useEffect(() => {
     if (!open) return
-    const handler = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    // A dialog: focus moves into it, Tab stays inside it, Escape closes it,
+    // and focus returns to whatever opened it. It was a styled div, so a
+    // keyboard or screen-reader user was left on the page behind.
+    const opener = document.activeElement as HTMLElement | null
+    const focusable = () =>
+      Array.from(
+        panel.current?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      )
+    const fields = focusable()
+    ;(fields.find((el) => !el.hasAttribute('data-modal-close')) ?? fields[0])?.focus()
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') return close.current()
+      if (e.key !== 'Tab') return
+      const items = focusable()
+      if (!items.length) return
+      const first = items[0]
+      const last = items[items.length - 1]
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
     window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [open, onClose])
+    const overflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      window.removeEventListener('keydown', handler)
+      document.body.style.overflow = overflow
+      opener?.focus?.()
+    }
+  }, [open])
 
   if (!open) return null
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 backdrop-blur-sm sm:p-8">
       <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
         className={cx(
           'card my-auto w-full animate-fade-in shadow-pop',
           wide ? 'max-w-3xl' : 'max-w-lg',
@@ -165,10 +287,10 @@ export function Modal({
       >
         <header className="flex items-start justify-between gap-4 border-b px-5 py-4">
           <div>
-            <h2 className="text-base font-semibold text-ink">{title}</h2>
+            <h2 id={titleId} className="text-base font-semibold text-ink">{title}</h2>
             {description && <p className="mt-1 text-xs text-ink-muted">{description}</p>}
           </div>
-          <button className="btn-ghost btn-sm" onClick={onClose} aria-label="Close">
+          <button className="btn-ghost btn-sm" onClick={onClose} aria-label="Close" data-modal-close>
             <X className="h-4 w-4" />
           </button>
         </header>
@@ -215,10 +337,12 @@ export function Tabs({
   onChange: (id: string) => void
 }) {
   return (
-    <div className="flex gap-1 overflow-x-auto border-b">
+    <div className="flex gap-1 overflow-x-auto border-b" role="tablist">
       {tabs.map((t) => (
         <button
           key={t.id}
+          role="tab"
+          aria-selected={active === t.id}
           onClick={() => onChange(t.id)}
           className={cx(
             'relative whitespace-nowrap px-3 py-2.5 text-sm font-medium transition-colors',
@@ -256,7 +380,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const push = useCallback((t: Omit<Toast, 'id'>) => {
     const id = Date.now() + Math.random()
     setToasts((prev) => [...prev, { ...t, id }])
-    setTimeout(() => setToasts((prev) => prev.filter((x) => x.id !== id)), t.kind === 'error' ? 9000 : 4500)
+    // A refusal carries the rule and what to do about it, so it stays until it
+    // is dismissed. It used to disappear after nine seconds, read or not.
+    if (t.kind !== 'error') setTimeout(() => setToasts((prev) => prev.filter((x) => x.id !== id)), 4500)
   }, [])
 
   const value = useMemo(() => ({ push }), [push])
@@ -264,7 +390,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-full max-w-sm flex-col gap-2">
+      <div
+        className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-full max-w-sm flex-col gap-2"
+        role="status"
+        aria-live="polite"
+      >
         {toasts.map((t) => (
           <div
             key={t.id}

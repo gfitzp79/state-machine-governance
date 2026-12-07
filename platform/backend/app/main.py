@@ -118,27 +118,24 @@ def health() -> dict[str, str]:
     return {"status": "ok", "service": settings.app_name, "environment": settings.environment}
 
 
-for r in (
-    identity_router.router,
-    risk_router.router,
-    control_router.router,
-    control_router.assets_router,
-    policy_router.router,
-    policy_router.exceptions_router,
-    treatment_router.router,
-    threat_router.router,
-    compliance_router.router,
-    review_router.router,
-    dashboard_router.router,
-):
-    app.include_router(r, prefix="/api")
-
 # PERM-6: the default is refusal. A write route that declares no permission
 # used to behave exactly like one that needs none, which is how five record
-# types went unprotected. Now it stops the application from starting.
-_unguarded = authz.unguarded_routes(app)
-if _unguarded:
-    raise RuntimeError(
-        "PERM-6: these write routes declare no permission. Add a guard from "
-        "app.core.authz to each: " + "; ".join(_unguarded)
-    )
+# types went unprotected. `register` includes the routers and stops the
+# application from starting if any write route has no guard.
+authz.register(
+    app,
+    (
+        identity_router.router,
+        risk_router.router,
+        control_router.router,
+        control_router.assets_router,
+        policy_router.router,
+        policy_router.exceptions_router,
+        treatment_router.router,
+        threat_router.router,
+        compliance_router.router,
+        review_router.router,
+        dashboard_router.router,
+    ),
+    prefix="/api",
+)
