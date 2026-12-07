@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Query
@@ -9,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import func, select
 
 from app.core import authz
+from app.core.config import settings
 from app.core.errors import Conflict, Forbidden, NotFound
 from app.core.governance import governance
 from app.core.security import (
@@ -94,10 +96,31 @@ def login(payload: LoginRequest, session: DbSession) -> dict[str, Any]:
     user = session.execute(
         select(User).where(func.lower(User.email) == payload.email.strip().lower())
     ).scalar_one_or_none()
+    # USR-9. Checked before the password, so a locked account says nothing
+    # about whether the guess was right.
+    now = datetime.now(timezone.utc)
+    if user is not None and user.locked_until is not None and user.locked_until > now:
+        raise Forbidden(
+            "USR-9: too many failed sign-ins. This account is locked until "
+            + user.locked_until.strftime("%H:%M UTC") + "."
+        )
     if not verify_password_or_dummy(payload.password, user.password_hash if user else None):
+        if user is not None and settings.login_max_failures > 0:
+            user.failed_logins += 1
+            if user.failed_logins >= settings.login_max_failures:
+                user.locked_until = now + timedelta(minutes=settings.login_lock_minutes)
+                user.failed_logins = 0
+                AuditTrail.record(session, actor_id=None, entity_type="user", entity_id=user.id,
+                                  action="ACCOUNT_LOCKED",
+                                  changed_fields={"rule": "USR-9", "minutes": settings.login_lock_minutes})
+            session.commit()
         raise Forbidden("invalid email or password")
     if not user.is_active:
         raise Forbidden("this account is deactivated")
+    if user.failed_logins or user.locked_until:
+        user.failed_logins = 0
+        user.locked_until = None
+        session.commit()
     return {
         "token": create_token(user.id, user.email, list(user.role_names)),
         "user": _user_dict(user),

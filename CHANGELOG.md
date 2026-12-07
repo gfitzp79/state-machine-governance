@@ -92,6 +92,53 @@ upgrading.** The API validates the file at boot and will not start without them.
 - Renewing an acceptance early never counted towards the renewal cap.
 - Naming a treatment's owner as Risk Owner afterwards got round SEP-2.
 
+### Fixed: the time-based rules now run, and one failure no longer undoes the rest
+
+- **Nothing scheduled the scheduled jobs.** They ran when somebody pressed the
+  button. A new `scheduler` container runs them every `JOBS_EVERY_MINUTES`.
+- **A refused auto-promotion discarded every earlier job's work in that run**,
+  and the response still listed it as done. Each job now commits on its own,
+  and a failure is logged and named under `failed`.
+- A run no longer repeats notices and audit entries an earlier run made.
+- A lapsed acceptance on a risk already flagged for another reason was never
+  recorded, and the SLA refresh reset the breach it had just set.
+- Exception expiry goes through the state machine as the platform (PE-7).
+- A database lock stops two runs overlapping.
+
+### Fixed: two people acting on one record at once
+
+A transition now locks the record and reads it again first. Before, an approval
+and a rejection fired together both passed their gates and both ran their
+cascades, and the last to commit won. Reference numbers (RISK-008) are
+allocated one at a time, so concurrent creates no longer collide.
+
+### Fixed: the upgrade path
+
+- A database with no migration history was stamped at the latest revision,
+  which skipped every later migration. It is now stamped at the first, and only
+  if it matches it.
+- **A 0.1.0 database cannot be upgraded in place, and never could**: 0.2.0
+  added four tables and about a dozen columns without a migration. It was
+  silently stamped as current. It is now refused at boot, with nothing changed.
+- `upgrade_test.py` builds its old database from the migrations rather than
+  from today's models, which is why it never saw either fault. It also runs
+  every downgrade, and refuses to run outside development, since it drops the
+  schema.
+- A `%` in the database password no longer breaks boot.
+
+### Security: defaults and sign-in
+
+- **Unset now means production.** `ENVIRONMENT` defaulted to development, where
+  the shipped secret and the demo Admin only warn. A bare `docker compose up`
+  with no `.env` is now refused, with the reason. `cp .env.example .env`, as
+  the README says, opts into development.
+- `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` create the first Admin
+  of an empty installation (USR-10). There was no way to create one without
+  the demo data.
+- Five consecutive failed sign-ins lock an account for fifteen minutes (USR-9).
+- An error inside a rule is logged and no longer returned to the caller, where
+  it could include the SQL statement.
+
 ### Changed: behaviour you will notice
 
 - Admin and CISO no longer edit policies, treatments or threat models unless you

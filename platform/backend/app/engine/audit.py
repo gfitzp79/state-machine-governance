@@ -12,9 +12,11 @@ row is reached.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 
@@ -95,6 +97,50 @@ class AuditTrail:
                 body=body,
             )
         )
+
+    @staticmethod
+    def notify_once(session: Session, *, within_hours: int = 24, **notice: Any) -> bool:
+        """`notify`, unless the same person already holds the same notice about
+        the same record, unread, or was sent it within `within_hours`.
+
+        For scheduled jobs. A job that runs hourly finds the same overdue item
+        every hour, and used to tell the same person about it every time."""
+        from app.modules.identity.models import Notification
+
+        recipient = notice.get("recipient_id")
+        if recipient is None:
+            return False
+        since = datetime.now(timezone.utc) - timedelta(hours=within_hours)
+        same = (
+            select(Notification.id)
+            .where(Notification.recipient_id == str(recipient))
+            .where(Notification.entity_type == notice.get("entity_type"))
+            .where(Notification.entity_id == (str(notice["entity_id"]) if notice.get("entity_id") else None))
+            .where(Notification.event_type == notice.get("event_type"))
+            .where((Notification.is_read.is_(False)) | (Notification.created_at >= since))
+            .limit(1)
+        )
+        if session.execute(same).first():
+            return False
+        AuditTrail.notify(session, **notice)
+        return True
+
+    @staticmethod
+    def recorded(session: Session, *, entity_type: str, entity_id: str | None, action: str,
+                 since: datetime | None = None, where: dict[str, Any] | None = None) -> bool:
+        """Whether this action is already in the trail for this record, since
+        `since`, with these values in its detail. Lets a scheduled job say a
+        thing once instead of once per run."""
+        from app.modules.identity.models import AuditLog
+
+        stmt = select(AuditLog).where(AuditLog.entity_type == entity_type, AuditLog.action == action)
+        stmt = stmt.where(AuditLog.entity_id == entity_id) if entity_id else stmt.where(AuditLog.entity_id.is_(None))
+        if since is not None:
+            stmt = stmt.where(AuditLog.created_at >= since)
+        for row in session.execute(stmt).scalars():
+            if all((row.changed_fields or {}).get(k) == v for k, v in (where or {}).items()):
+                return True
+        return False
 
     @staticmethod
     def jsonable(value: Any) -> Any:

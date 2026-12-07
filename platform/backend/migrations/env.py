@@ -42,7 +42,9 @@ if config.config_file_name is not None:
     # startup, constraint violations included, silently went nowhere.
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
-config.set_main_option("sqlalchemy.url", settings.database_url)
+# ConfigParser reads % as interpolation, so a URL-encoded password (p%40ss)
+# raised at boot. Doubling it is how ConfigParser spells a literal %.
+config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
 
 target_metadata = Base.metadata
 

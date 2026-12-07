@@ -108,27 +108,68 @@ def _verify_immutability_triggers(connection) -> None:
         )
 
 
-def _migrate() -> None:
-    """Bring the database to head, adopting one created before Alembic existed.
+# The first migration: the schema as released in 0.2.0.
+INITIAL_REVISION = "3453a6b86357"
 
-    A v0.1.0 database was built by `create_all` and has no `alembic_version`
-    table. Replaying the initial migration against it would fail on the first
-    CREATE TABLE. Its tables are the ones that migration would have produced,
-    so it is stamped rather than replayed.
+# Things 0.2.0 added that a 0.1.0 database, built by `create_all`, does not
+# have. Enough to tell the two apart without listing the whole schema.
+_SINCE_0_1_0 = (
+    ("compliance_frameworks", None),
+    ("requirement_assessments", None),
+    ("attack_surfaces", "compliance_scopes"),
+    ("control_objectives", "automation_level"),
+)
+
+
+def _missing_from_initial(inspector) -> list[str]:
+    tables = set(inspector.get_table_names())
+    missing = []
+    for table, column in _SINCE_0_1_0:
+        if table not in tables:
+            missing.append(table)
+        elif column and column not in {c["name"] for c in inspector.get_columns(table)}:
+            missing.append(table + "." + column)
+    return missing
+
+
+def _migrate() -> None:
+    """Bring the database to head.
+
+    A database with tables and no `alembic_version` was created before
+    migrations existed. It used to be stamped at the latest revision, which
+    told Alembic every migration had already run: the later ones were skipped,
+    and the application then started against a schema missing their tables
+    and still carrying columns they drop.
+
+    Such a database is now stamped at the first revision, and only if it has
+    that revision's schema, so the later migrations do run. A 0.1.0 database
+    does not have it (0.2.0 added four tables and a dozen columns without a
+    migration), and stamping it anywhere would be a guess. It is refused, with
+    the way forward, and nothing in it is touched.
     """
     config = _alembic_config()
-    tables = set(inspect(engine).get_table_names())
+    inspector = inspect(engine)
+    tables = set(inspector.get_table_names())
 
     if tables and "alembic_version" not in tables:
-        head = ScriptDirectory.from_config(config).get_current_head()
+        missing = _missing_from_initial(inspector)
+        if missing:
+            raise RuntimeError(
+                "This database has " + str(len(tables)) + " tables and no migration "
+                "history, and it does not match the first migration: it is missing "
+                + ", ".join(missing) + ". It was almost certainly created by 0.1.0, "
+                "which had no migrations. It cannot be upgraded in place. Nothing has "
+                "been changed. Either start this release against an empty database and "
+                "re-enter the records, or restore the 0.1.0 code to keep using it. See "
+                "'Upgrading from 0.1.0' in platform/README.md."
+            )
         logger.warning(
-            "database has %d tables and no migration history, so it predates "
-            "Alembic. Stamping it at %s. Confirm the schema matches before "
-            "relying on later migrations.",
+            "database has %d tables and no migration history. It matches the first "
+            "migration, so it is stamped at %s and upgraded from there.",
             len(tables),
-            head,
+            INITIAL_REVISION,
         )
-        command.stamp(config, "head")
+        command.stamp(config, INITIAL_REVISION)
 
     with engine.connect() as connection:
         before = MigrationContext.configure(connection).get_current_revision()
@@ -142,6 +183,43 @@ def _migrate() -> None:
         logger.info("database already at %s", after)
     else:
         logger.info("database migrated from %s to %s", before or "empty", after)
+
+
+def _bootstrap_admin() -> None:
+    """USR-10: the first Admin of an empty installation.
+
+    Outside development the demo data is refused, which leaves no users, and
+    creating a user needs an Admin. There was no way in, short of running in
+    development mode, which is the thing the boot guard exists to prevent.
+    """
+    email = settings.bootstrap_admin_email.strip().lower()
+    password = settings.bootstrap_admin_password
+    if not email or not password:
+        return
+    from sqlalchemy import func, select
+
+    from app.core.security import hash_password
+    from app.engine import AuditTrail
+    from app.modules.identity.models import User, UserRole
+
+    with SessionLocal() as session:
+        if session.scalar(select(func.count()).select_from(User)):
+            logger.info("BOOTSTRAP_ADMIN_* is set but users already exist; ignored. Unset it.")
+            return
+        if len(password) < 12:
+            raise RuntimeError("BOOTSTRAP_ADMIN_PASSWORD must be at least 12 characters.")
+        admin = User(email=email, full_name="First Administrator", seniority="Director",
+                     password_hash=hash_password(password))
+        session.add(admin)
+        session.flush()
+        session.add(UserRole(user_id=admin.id, role="Admin"))
+        AuditTrail.record(session, actor_id=None, entity_type="user", entity_id=admin.id,
+                          action="USER_BOOTSTRAPPED", changed_fields={"email": email, "roles": ["Admin"]})
+        session.commit()
+        logger.warning(
+            "first Admin created for %s from BOOTSTRAP_ADMIN_*. Sign in, change the "
+            "password, and remove both variables.", email,
+        )
 
 
 def bootstrap() -> None:
@@ -184,6 +262,8 @@ def bootstrap() -> None:
             logger.info("compliance catalogues loaded: %s", ", ".join(loaded))
     finally:
         session.close()
+
+    _bootstrap_admin()
 
     if fresh and settings.seed_demo_data:
         from app.seed import seed

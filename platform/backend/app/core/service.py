@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any, Generic, Sequence, TypeVar
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.errors import Conflict, Forbidden, NotFound
@@ -89,6 +89,12 @@ class LifecycleService(Generic[T]):
         if not self.reference_prefix:
             raise NotImplementedError(self.entity_name + " has no reference prefix")
         column = getattr(self.model, self.reference_field)
+        # One allocation at a time per prefix, until this transaction ends. Two
+        # people creating a risk in the same instant both counted the same
+        # rows, both took RISK-008, and one of them got a constraint error.
+        self.session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:p))"), {"p": "ref:" + self.reference_prefix}
+        )
         count = self.session.execute(select(func.count()).select_from(self.model)).scalar_one()
         candidate = self.reference_prefix + "-" + str(count + 1).zfill(3)
         # Tolerate gaps from deletions without ever colliding.
@@ -202,6 +208,12 @@ class LifecycleService(Generic[T]):
         `system=True` is for transitions the specification makes automatic, not
         discretionary. It waives the role check and nothing else."""
         ctx = self.context(**payload)
+        # Take the row, and read it again as it now is. Two people firing
+        # different transitions on one record at the same moment both read the
+        # same state, both passed their gates, both ran their cascades, and the
+        # last commit won. The second now waits for the first, sees the state
+        # the first left, and is told that transition is no longer valid.
+        self.lock(entity)
         result, transition = self.machine.fire(entity, target, ctx, system=system)
 
         self.on_transition(entity, result, transition, payload)
@@ -309,8 +321,16 @@ class LifecycleService(Generic[T]):
     def update(self, entity: Any, changes: dict[str, Any]) -> Any:
         """An edit made by a person, as opposed to a change made by the engine.
         Routers call this; internal flows keep calling apply."""
+        self.lock(entity)
         self.require_edit(entity=entity)
         return self.apply(entity, changes)
+
+    def lock(self, entity: Any) -> None:
+        """Hold this record for the rest of the transaction (SELECT FOR UPDATE)."""
+        if getattr(entity, "id", None) is None:
+            return
+        self.session.flush()
+        self.session.refresh(entity, with_for_update=True)
 
     def require_role(self, *roles: str) -> None:
         if not any(r in self.actor_roles for r in roles):

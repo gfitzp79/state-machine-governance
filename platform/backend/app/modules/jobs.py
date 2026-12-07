@@ -17,18 +17,23 @@ PINV-3/7 policy re-alignment and re-mapping windows are tracked to breach
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+import logging
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.core.governance import governance
 from app.engine import AuditTrail, cascades
 from app.engine.scoring import ScoringEngine
 from app.modules.control.models import ControlDeployment, ControlObjective
+from app.core.errors import Conflict, DomainError
 from app.modules.policy.models import PolicyException
+from app.modules.policy.service import ExceptionService
 from app.modules.risk.models import Risk, RiskControlLink
+
+logger = logging.getLogger("grc.jobs")
 
 # OL-5: controls failing in one family in one quarter before it is systemic.
 SYSTEMIC_FAILURE_THRESHOLD = 3
@@ -83,7 +88,13 @@ def escalate_expired_acceptances(session: Session, actor_id: str | None = None) 
             continue
         if risk.acceptance_expiry_date >= date.today():
             continue
-        if risk.escalation_flag:
+        # Once per expiry. This used to skip any risk already carrying the
+        # escalation flag, which a failing control also sets, so an acceptance
+        # that lapsed on a risk flagged for another reason was never recorded.
+        if AuditTrail.recorded(
+            session, entity_type="risk", entity_id=risk.id, action="ACCEPTANCE_EXPIRED",
+            where={"expiry": risk.acceptance_expiry_date.isoformat()},
+        ):
             continue
         risk.escalation_flag = True
         risk.sla_status = "Breached"
@@ -133,7 +144,9 @@ def expire_policy_exceptions(session: Session, actor_id: str | None = None) -> d
     for exc in exceptions:
         days = exc.days_to_expiry
         if days < 0:
-            exc.lifecycle_state = "Expired"
+            # Through the state machine, as the platform (PE-7): the state used
+            # to be written directly, which skipped the invariants and left no
+            # transition in the audit trail.
             AuditTrail.record(
                 session,
                 actor_id=None,
@@ -142,9 +155,7 @@ def expire_policy_exceptions(session: Session, actor_id: str | None = None) -> d
                 action="EXCEPTION_EXPIRED",
                 changed_fields={"expiry": exc.expiry_date.isoformat(), "invariant": "PE-5"},
             )
-            cascades.emit(
-                "exception.expired", session, "policy_exception", exc.id, actor_id
-            )
+            ExceptionService(session, None, ()).transition(exc, "Expired", system=True)
             expired.append(exc.reference)
         elif days <= governance.exception_expiry_warning_days:
             # PE-4 names the Policy_Owner and the requestor. Only the requestor
@@ -152,8 +163,9 @@ def expire_policy_exceptions(session: Session, actor_id: str | None = None) -> d
             # expiring deviation from it only once it had lapsed.
             owner = exc.policy.policy_owner_id if exc.policy else None
             for recipient in dict.fromkeys(r for r in (exc.requested_by, owner) if r):
-                AuditTrail.notify(
+                AuditTrail.notify_once(
                     session,
+                    within_hours=24 * 7,
                     recipient_id=recipient,
                     entity_type="policy_exception",
                     entity_id=exc.id,
@@ -184,6 +196,11 @@ def escalate_prolonged_control_failures(
         if obj.failure_declared_at.date() > cutoff:
             continue
         if obj.remediation_plan:
+            continue
+        if AuditTrail.recorded(
+            session, entity_type="control_objective", entity_id=obj.id,
+            action="FAILURE_ESCALATED", since=obj.failure_declared_at,
+        ):
             continue
         links = (
             session.execute(
@@ -230,7 +247,16 @@ def refresh_risk_sla(session: Session, actor_id: str | None = None) -> list[str]
             risk.next_review_date = ScoringEngine.next_review_date(risk.reported_rating)
             continue
         days_over = (date.today() - risk.next_review_date).days
-        if days_over > 0:
+        lapsed = (
+            risk.treatment_strategy == "Accept"
+            and risk.acceptance_expiry_date is not None
+            and risk.acceptance_expiry_date < date.today()
+        )
+        if lapsed:
+            # A lapsed acceptance is a breach whatever the review date says.
+            # This job runs after the expiry job and used to reset it.
+            risk.sla_status = "Breached"
+        elif days_over > 0:
             risk.sla_status = "Breached"
             breached.append(risk.reference)
         elif days_over > -7:
@@ -270,6 +296,13 @@ def escalate_systemic_control_failures(
         if len(objectives) < SYSTEMIC_FAILURE_THRESHOLD:
             continue
         references = sorted(o.reference for o in objectives)
+        if AuditTrail.recorded(
+            session, entity_type="control_family", entity_id=None,
+            action="SYSTEMIC_FAILURE_ESCALATED",
+            since=datetime.now(timezone.utc) - timedelta(days=1),
+            where={"family": family, "controls": references},
+        ):
+            continue
         AuditTrail.record(
             session,
             actor_id=None,
@@ -353,17 +386,14 @@ def promote_stale_threat_scenarios(
         # section 20.1: the system owner owns a promoted threat by default.
         service = ThreatModelService(session, actor_id, ("Admin",))
         try:
-            risk = service.promote_to_risk(
-                scenario,
-                {
-                    "risk_owner_id": model.system_owner_id,
-                    "risk_analyst_id": model.appsec_partner_id,
-                    "tier": "Tier_3",
-                },
-                system=True,
-            )
-        except Exception:
+            # No owner or analyst is passed. The service defaults to the
+            # system owner only if they hold Risk_Owner; naming them here
+            # regardless made RINV-15 refuse most promotions, and the refusal
+            # was swallowed along with every earlier job's work.
+            risk = service.promote_to_risk(scenario, {"tier": "Tier_3"}, system=True)
+        except DomainError as exc:
             session.rollback()
+            logger.warning("auto-promotion of %s refused: %s", scenario.reference, exc.message)
             continue
 
         AuditTrail.record(
@@ -406,8 +436,15 @@ def track_policy_realignment(session: Session, actor_id: str | None = None) -> l
         objective = session.get(ControlObjective, link.objective_id)
         if policy is None or objective is None:
             continue
-        AuditTrail.notify(
+        if AuditTrail.recorded(
+            session, entity_type="policy", entity_id=policy.id, action="REALIGNMENT_OVERDUE",
+            since=datetime.now(timezone.utc) - timedelta(days=7),
+            where={"objective": objective.reference, "due": link.realignment_due.isoformat()},
+        ):
+            continue
+        AuditTrail.notify_once(
             session,
+            within_hours=24 * 7,
             recipient_id=objective.control_owner_id,
             entity_type="control_objective",
             entity_id=objective.id,
@@ -441,17 +478,90 @@ def _escalate_reviews(session: Session, actor_id: str | None) -> list[str]:
     return escalate_overdue_reviews(session, actor_id)
 
 
+# In order. Expiry runs before the SLA refresh, which reads what it sets.
+JOBS: tuple[tuple[str, Any], ...] = (
+    ("ce_expired", expire_control_effectiveness),
+    ("acceptances_escalated", escalate_expired_acceptances),
+    ("exceptions", expire_policy_exceptions),
+    ("control_failures_escalated", escalate_prolonged_control_failures),
+    ("systemic_failures", escalate_systemic_control_failures),
+    ("threats_auto_promoted", promote_stale_threat_scenarios),
+    ("realignment_overdue", track_policy_realignment),
+    ("sla_breached", refresh_risk_sla),
+    ("control_reviews_escalated", _escalate_reviews),
+)
+
+# One run at a time, across every process that might start one: the scheduler,
+# a second scheduler somebody started by mistake, and the button in the UI.
+_RUN_LOCK = 0x5347_4A4F  # "SGJO"
+
+
 def run_all(session: Session, actor_id: str | None = None) -> dict[str, Any]:
-    result = {
-        "ce_expired": expire_control_effectiveness(session, actor_id),
-        "acceptances_escalated": escalate_expired_acceptances(session, actor_id),
-        "exceptions": expire_policy_exceptions(session, actor_id),
-        "control_failures_escalated": escalate_prolonged_control_failures(session, actor_id),
-        "systemic_failures": escalate_systemic_control_failures(session, actor_id),
-        "threats_auto_promoted": promote_stale_threat_scenarios(session, actor_id),
-        "realignment_overdue": track_policy_realignment(session, actor_id),
-        "sla_breached": refresh_risk_sla(session, actor_id),
-        "control_reviews_escalated": _escalate_reviews(session, actor_id),
-    }
-    session.commit()
+    """Run every job, each in its own transaction.
+
+    They used to share one transaction committed at the end, and one job
+    caught its own errors by rolling the session back. So a single refused
+    auto-promotion discarded every earlier job's work in the run, while the
+    response still listed that work as done. Now a job that fails is rolled
+    back alone, logged, and named under `failed`.
+    """
+    if not session.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": _RUN_LOCK}).scalar():
+        raise Conflict("the scheduled jobs are already running; try again when they finish")
+    result: dict[str, Any] = {}
+    failed: dict[str, str] = {}
+    try:
+        for name, job in JOBS:
+            try:
+                result[name] = job(session, actor_id)
+                session.commit()
+            except Exception as exc:  # one job's failure is not the next job's
+                session.rollback()
+                logger.exception("scheduled job %s failed", name)
+                result[name] = None
+                failed[name] = type(exc).__name__ + ": " + str(getattr(exc, "message", exc))[:300]
+    finally:
+        session.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _RUN_LOCK})
+        session.commit()
+    result["failed"] = failed
     return result
+
+
+def main() -> None:
+    """`python -m app.modules.jobs [--every MINUTES]`: the scheduler.
+
+    Nothing used to schedule these. They ran when somebody pressed the button,
+    so an acceptance could sit expired, and RINV-11 would then refuse every
+    write to that risk, until somebody did.
+    """
+    import argparse
+    import time
+
+    from app.core.db import SessionLocal
+
+    # Standing alone, nothing has registered the models, the invariants or the
+    # cascade handlers. Importing the application does, exactly as the API has
+    # them, without starting a server or touching the schema.
+    import app.main  # noqa: F401
+
+    parser = argparse.ArgumentParser(description="Run the scheduled governance jobs.")
+    parser.add_argument("--every", type=float, default=0,
+                        help="repeat every N minutes; omit to run once and exit")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    while True:
+        try:
+            with SessionLocal() as session:
+                outcome = run_all(session)
+            done = {k: (len(v) if isinstance(v, (list, dict)) else v) for k, v in outcome.items() if k != "failed"}
+            logger.info("jobs ran: %s%s", done, " FAILED: " + str(outcome["failed"]) if outcome["failed"] else "")
+        except Conflict as exc:
+            logger.info("skipped: %s", exc.message)
+        except Exception:
+            logger.exception("scheduled run could not start; will try again")
+        if not args.every:
+            return
+        time.sleep(args.every * 60)
+
+
+if __name__ == "__main__":
+    main()

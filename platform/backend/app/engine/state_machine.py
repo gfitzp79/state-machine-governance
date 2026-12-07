@@ -13,11 +13,14 @@ correctness does not depend on it.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from app.core.errors import GateBlocked, InvalidTransition
+
+logger = logging.getLogger("grc.engine")
 
 
 @dataclass(frozen=True)
@@ -111,8 +114,16 @@ class Precondition:
     def evaluate(self, entity: Any, ctx: TransitionContext) -> CheckResult:
         try:
             passed = bool(self.predicate(entity, ctx))
-        except Exception as exc:  # a precondition must never 500 the request
-            return CheckResult(self.id, self.name, False, "evaluation error: " + str(exc))
+        except Exception:  # a precondition must never 500 the request
+            # It fails closed, and it is logged. It used to return the
+            # exception text to the caller, which for a database error is the
+            # SQL statement and its parameters, and to log nothing.
+            logger.exception("precondition %s raised while being evaluated", self.id)
+            return CheckResult(
+                self.id, self.name, False,
+                "This condition could not be evaluated. It has been logged for the "
+                "platform's operators.",
+            )
         return CheckResult(
             self.id,
             self.name,

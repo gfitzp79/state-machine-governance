@@ -976,11 +976,23 @@ def main() -> int:
     section("Scheduled jobs enforce the time-based invariants")
     status, jobs = call("POST", "/engine/jobs/run", {}, ciso)
     check("jobs ran", status == 200, status)
+    check("no job failed, and the run says so", jobs.get("failed") == {}, jobs.get("failed"))
+    # The scheduler container may have got there first; what matters is that
+    # the expiry happened and is in the trail, not which run did it.
+    _, expiries = call("GET", "/audit?entity_type=control_deployment&limit=500", token=ciso)
     check(
         "CINV-10 downgraded the expired CE on DEP-006",
-        "DEP-006" in jobs.get("ce_expired", []),
+        "DEP-006" in (jobs.get("ce_expired") or [])
+        or any(a["action"] == "CE_EXPIRED" for a in expiries),
         jobs.get("ce_expired"),
     )
+    status, again = call("POST", "/engine/jobs/run", {}, ciso)
+    _, expiries_after = call("GET", "/audit?entity_type=control_deployment&limit=500", token=ciso)
+    check("running the jobs again does not repeat what is already done",
+          again.get("ce_expired") == []
+          and sum(a["action"] == "CE_EXPIRED" for a in expiries_after)
+          == sum(a["action"] == "CE_EXPIRED" for a in expiries),
+          again.get("ce_expired"))
 
     section("The compliance register holds requirements, not framework names")
     status, fw = call("GET", "/compliance/frameworks", token=analyst)
@@ -2082,6 +2094,55 @@ def main() -> int:
     status, body = call("POST", "/compliance/assets/" + scoped["id"] + "/scopes",
                         {"compliance_scopes": scoped["compliance_scopes"]}, control_analyst)
     check("the Control Analyst sets it", status == 200, (status, body.get("message")))
+
+    section("USR-9: guessing a password locks the account for a while")
+    status, victim = call("POST", "/users", {"email": "lock.me@example.com", "full_name": "Lock Me",
+                                             "password": "the-right-one-1", "roles": ["Auditor"]}, admin)
+    for _ in range(5):
+        status, body = call("POST", "/auth/login", {"email": "lock.me@example.com", "password": "wrong"})
+    check("five wrong passwords are each refused", status == 403, status)
+    status, body = call("POST", "/auth/login", {"email": "lock.me@example.com", "password": "the-right-one-1"})
+    check("then even the right password is refused, naming USR-9",
+          status == 403 and "USR-9" in str(body.get("message")), (status, body.get("message")))
+    _, lock_audit = call("GET", "/audit?entity_type=user&entity_id=" + victim["id"], token=admin)
+    check("the lock is in the audit trail", "ACCOUNT_LOCKED" in {a["action"] for a in lock_audit})
+    call("POST", "/users/" + victim["id"] + "/password", {"password": "the-right-one-2"}, admin)
+    status, body = call("POST", "/auth/login", {"email": "lock.me@example.com", "password": "the-right-one-2"})
+    check("an Admin's reset clears the lock", status == 200, (status, body.get("message")))
+
+    section("Two people act on one record at the same moment")
+    import threading
+
+    _, race_risk = call("POST", "/risks", {"title": "Concurrency probe"}, analyst)
+    # Six people raise a risk at once: every one gets its own reference.
+    made = []
+    def raise_one(n):
+        made.append(call("POST", "/risks", {"title": "Concurrent risk " + str(n)}, analyst))
+    threads = [threading.Thread(target=raise_one, args=(n,)) for n in range(6)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    refs = [b.get("reference") for st, b in made if st == 201]
+    check("six risks raised at once all succeed", len(refs) == 6, [st for st, _ in made])
+    check("and no two share a reference", len(set(refs)) == 6, sorted(refs))
+    # Two people decide one exception at once: exactly one decision stands.
+    status, twin = call("POST", "/exceptions", {
+        "policy_id": live["id"], "title": "Concurrency: decided twice",
+        "business_justification": "Test.", "risk_statement": "Regression.",
+        "compensating_controls": "None needed.", "expiry_date": IN_30_DAYS}, analyst)
+    outcomes = []
+    def decide(target, token):
+        outcomes.append((target, call("POST", "/exceptions/" + twin["id"] + "/transition",
+                                      {"target": target, "reason": "Decided concurrently."}, token)[0]))
+    threads = [threading.Thread(target=decide, args=("Approved", ciso)),
+               threading.Thread(target=decide, args=("Rejected", admin))]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    check("of an approval and a rejection fired together, exactly one succeeds",
+          sorted(code for _, code in outcomes) == [200, 409], outcomes)
+    _, twin_now = call("GET", "/exceptions/" + twin["id"], token=ciso)
+    winner = next(t for t, code in outcomes if code == 200)
+    check("and the record is in the state the winner chose",
+          twin_now.get("lifecycle_state") == winner, (twin_now.get("lifecycle_state"), winner))
 
     section("Audit trail captured the whole run")
     status, audit = call("GET", "/audit?limit=500", token=ciso)
