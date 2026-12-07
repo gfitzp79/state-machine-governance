@@ -1812,6 +1812,7 @@ def main() -> int:
           actually_open == expected_open, sorted(actually_open ^ expected_open))
 
     auditor_pw, auditor_pw_changed, auditor_pw_reset = (new_password() for _ in range(3))
+    auditor_pw, auditor_pw_changed, auditor_pw_reset = (new_password() for _ in range(3))
     status, auditor_user = call("POST", "/users", {
         "email": "walk.auditor@example.com", "full_name": "Walk Auditor",
         "password": auditor_pw, "roles": ["Auditor"]}, admin)
@@ -2096,18 +2097,19 @@ def main() -> int:
     check("the Control Analyst sets it", status == 200, (status, body.get("message")))
 
     section("USR-9: guessing a password locks the account for a while")
+    victim_pw, victim_pw_reset = new_password(), new_password()
     status, victim = call("POST", "/users", {"email": "lock.me@example.com", "full_name": "Lock Me",
-                                             "password": "the-right-one-1", "roles": ["Auditor"]}, admin)
+                                             "password": victim_pw, "roles": ["Auditor"]}, admin)
     for _ in range(5):
         status, body = call("POST", "/auth/login", {"email": "lock.me@example.com", "password": "wrong"})
     check("five wrong passwords are each refused", status == 403, status)
-    status, body = call("POST", "/auth/login", {"email": "lock.me@example.com", "password": "the-right-one-1"})
+    status, body = call("POST", "/auth/login", {"email": "lock.me@example.com", "password": victim_pw})
     check("then even the right password is refused, naming USR-9",
           status == 403 and "USR-9" in str(body.get("message")), (status, body.get("message")))
     _, lock_audit = call("GET", "/audit?entity_type=user&entity_id=" + victim["id"], token=admin)
     check("the lock is in the audit trail", "ACCOUNT_LOCKED" in {a["action"] for a in lock_audit})
-    call("POST", "/users/" + victim["id"] + "/password", {"password": "the-right-one-2"}, admin)
-    status, body = call("POST", "/auth/login", {"email": "lock.me@example.com", "password": "the-right-one-2"})
+    call("POST", "/users/" + victim["id"] + "/password", {"password": victim_pw_reset}, admin)
+    status, body = call("POST", "/auth/login", {"email": "lock.me@example.com", "password": victim_pw_reset})
     check("an Admin's reset clears the lock", status == 200, (status, body.get("message")))
 
     section("Two people act on one record at the same moment")
