@@ -10,9 +10,33 @@ export default function Audit() {
   const [query, setQuery] = useState('')
   const [entity, setEntity] = useState('')
 
+  const PAGE = 300
+  const [more, setMore] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
+
   useEffect(() => {
-    api.get<any[]>('/audit?limit=300').then(setRows).catch(() => undefined)
+    api
+      .get<any[]>('/audit?limit=' + PAGE)
+      .then((r) => {
+        setRows(r)
+        setMore(r.length === PAGE)
+      })
+      .catch(() => undefined)
   }, [])
+
+  // The trail used to stop at the newest 300 rows, with a count that read as
+  // if that were all of it.
+  const loadOlder = () => {
+    setLoadingMore(true)
+    api
+      .get<any[]>('/audit?limit=' + PAGE + '&offset=' + (rows?.length ?? 0))
+      .then((r) => {
+        setRows((prev) => [...(prev ?? []), ...r])
+        setMore(r.length === PAGE)
+      })
+      .catch(() => undefined)
+      .finally(() => setLoadingMore(false))
+  }
 
   const entities = useMemo(
     () => Array.from(new Set((rows ?? []).map((r) => r.entity_type))).sort(),
@@ -60,7 +84,7 @@ export default function Audit() {
           ))}
         </select>
         <span className="ml-auto text-sm text-ink-muted">
-          {filtered.length} of {rows.length} entries
+          {filtered.length} of {rows.length}{more ? '+' : ''} entries loaded
         </span>
       </div>
 
@@ -155,6 +179,13 @@ export default function Audit() {
               )
             })}
           </ul>
+        )}
+        {more && (
+          <div className="border-t px-5 py-3 text-center">
+            <button className="btn-ghost btn-sm" onClick={loadOlder} disabled={loadingMore}>
+              {loadingMore ? 'Loading...' : 'Load older entries'}
+            </button>
+          </div>
         )}
       </Card>
     </>

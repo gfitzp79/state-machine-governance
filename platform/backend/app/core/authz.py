@@ -11,8 +11,8 @@ declares one guard from this module:
 
     @router.patch("/{policy_id}", dependencies=[authz.editors("policy")])
 
-and `unguarded_routes` lists any that do not. The application refuses to start
-while that list is not empty (see `main.py`), so the default is refusal.
+and `register`, which `main.py` uses to include every router, refuses to go on
+if one does not. The application then does not start, so the default is refusal.
 
 A guard is deliberately coarse. It answers "could somebody holding these roles
 ever be allowed to do this?" and refuses everyone else before the request body
@@ -130,25 +130,61 @@ def guard_of(route: APIRoute) -> Guard | None:
     return None
 
 
-def write_routes(app: Any) -> list[tuple[str, str, APIRoute]]:
-    found = []
-    for route in app.routes:
-        if not isinstance(route, APIRoute):
-            continue
-        for method in sorted(route.methods & WRITE_METHODS):
-            found.append((method, route.path, route))
-    return found
+# Filled by `register`. The routers are walked directly, through their public
+# `routes` list, rather than through the application's own route table: how a
+# framework stores included routers is its private business, and it changed
+# between releases in a way that made a walk of `app.routes` find nothing, at
+# which point "no unguarded routes" was true of an empty list.
+_REGISTERED: list[tuple[str, str, APIRoute]] = []
 
 
-def unguarded_routes(app: Any) -> list[str]:
-    """Write routes that declare no guard. Empty, or the application does not start."""
-    return [m + " " + p for m, p, r in write_routes(app) if guard_of(r) is None]
+def register(app: Any, routers: Iterable[Any], prefix: str = "") -> None:
+    """Include `routers` in `app` under `prefix`, and refuse to go on unless
+    every write the application serves has a declared permission (PERM-6).
+
+    Two checks, because the first can be defeated by looking in the wrong
+    place: each write route found on the routers declares a guard, and every
+    write operation the application documents was found on the routers. If the
+    walk ever misses routes again, the second check fails rather than passes.
+    """
+    _REGISTERED.clear()
+    for router in routers:
+        app.include_router(router, prefix=prefix)
+        for route in router.routes:
+            if not isinstance(route, APIRoute):
+                continue
+            for method in sorted(route.methods & WRITE_METHODS):
+                _REGISTERED.append((method, prefix + route.path, route))
+
+    unguarded = [m + " " + p for m, p, r in _REGISTERED if guard_of(r) is None]
+    if unguarded:
+        raise RuntimeError(
+            "PERM-6: these write routes declare no permission. Add a guard from "
+            "app.core.authz to each: " + "; ".join(unguarded)
+        )
+    known = {(m, p) for m, p, _ in _REGISTERED}
+    served = {
+        (method.upper(), path)
+        for path, operations in app.openapi().get("paths", {}).items()
+        for method in operations
+        if method.upper() in WRITE_METHODS
+    }
+    unseen = sorted(served - known)
+    if unseen:
+        raise RuntimeError(
+            "PERM-6: the application serves write routes the permission check did "
+            "not find, so it cannot say they are guarded: "
+            + "; ".join(m + " " + p for m, p in unseen)
+            + ". Register their router through app.core.authz.register."
+        )
+    # The schema is rebuilt on first request, after any later route is added.
+    app.openapi_schema = None
 
 
-def permission_map(app: Any) -> list[dict[str, Any]]:
+def permission_map() -> list[dict[str, Any]]:
     """Every write route and its declared guard, for the Engine page and the tests."""
     rows = []
-    for method, path, route in write_routes(app):
+    for method, path, route in _REGISTERED:
         guard = guard_of(route)
         rows.append({"method": method, "path": path, **(guard.describe() if guard else {"what": None})})
     return sorted(rows, key=lambda r: (r["path"], r["method"]))

@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import date
 
 from app.core import ownership
-from app.engine import BOTH, SCHEMA, SERVICE, Invariant, invariants
+from app.engine import BOTH, SERVICE, Invariant, invariants
 from app.engine.scoring import ACCEPTANCE_RULES, ScoringEngine
 from app.modules.risk.models import Risk
 

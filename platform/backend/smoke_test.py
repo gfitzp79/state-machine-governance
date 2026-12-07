@@ -339,8 +339,8 @@ def main() -> int:
     check("public config responds anonymously", status == 200, status)
     check("it carries the organisation name", bool(public.get("organisation", {}).get("name")))
     check(
-        "it carries nothing else",
-        set(public.keys()) == {"organisation"},
+        "it carries nothing else but whether this is a demo installation",
+        set(public.keys()) == {"organisation", "demo"} and public["demo"] is True,
         sorted(public.keys()),
     )
 
@@ -1654,9 +1654,24 @@ def main() -> int:
     check("every transition in the code is exposed", total_transitions == declared,
           (total_transitions, declared))
     status, cat = call("GET", "/engine/invariants", token=analyst)
-    check("invariant catalogue served", cat["total"] >= 46, cat["total"])
+    # Held to the source, like the machines above. These were ">= 46" and
+    # ">= 24" while the README said 65 and 30, so a whole module could have
+    # stopped registering its rules and every check would still have passed.
+    inv_sources = [p.read_text(encoding="utf-8")
+                   for p in pathlib.Path(__file__).parent.glob("app/modules/*/invariants.py")]
+    registered = sum(len(re.findall(r"\bInvariant\(", s)) for s in inv_sources)
+    check("every invariant in the code is in the live catalogue", cat["total"] == registered,
+          (cat["total"], registered))
     status, casc = call("GET", "/engine/cascades", token=analyst)
-    check("cascade events registered", len(casc["events"]) >= 24, len(casc["events"]))
+    casc_sources = [p.read_text(encoding="utf-8") for p in
+                    list(pathlib.Path(__file__).parent.glob("app/modules/*/cascades.py"))
+                    + [pathlib.Path(__file__).parent / "app/modules/cascades.py"]]
+    declared_events = set()
+    for src in casc_sources:
+        declared_events.update(re.findall(r'@cascades\.on\(\s*"([a-z_.]+)"', src))
+    check("every cascade event in the code is registered",
+          {e["event"] for e in casc["events"]} == declared_events,
+          sorted({e["event"] for e in casc["events"]} ^ declared_events))
     check(
         "the mitigation-success cascade is registered (codified-rules 20.3)",
         any(e["event"] == "threat.scenario_mitigated" for e in casc["events"]),
@@ -1813,6 +1828,41 @@ def main() -> int:
 
     auditor_pw, auditor_pw_changed, auditor_pw_reset = (new_password() for _ in range(3))
     auditor_pw, auditor_pw_changed, auditor_pw_reset = (new_password() for _ in range(3))
+    # The rule that makes the above true, tested directly: an application
+    # with a write route that declares no permission does not get built.
+    from fastapi import APIRouter as _Router, FastAPI as _App
+
+    from app.core import authz as _authz
+
+    kept = list(_authz._REGISTERED)
+    try:
+        bare = _Router(prefix="/probe")
+
+        @bare.post("/unguarded")
+        def _unguarded():
+            return {}
+
+        try:
+            _authz.register(_App(), [bare], prefix="/api")
+            check("a write route with no declared permission stops the application", False, "it started")
+        except RuntimeError as exc:
+            check("a write route with no declared permission stops the application",
+                  "PERM-6" in str(exc) and "/api/probe/unguarded" in str(exc), str(exc)[:120])
+        stray = _App()
+
+        @stray.post("/api/added-directly")
+        def _stray():
+            return {}
+
+        try:
+            _authz.register(stray, [], prefix="/api")
+            check("so does a write route added outside the permission check", False, "it started")
+        except RuntimeError as exc:
+            check("so does a write route added outside the permission check",
+                  "/api/added-directly" in str(exc), str(exc)[:120])
+    finally:
+        _authz._REGISTERED[:] = kept
+
     status, auditor_user = call("POST", "/users", {
         "email": "walk.auditor@example.com", "full_name": "Walk Auditor",
         "password": auditor_pw, "roles": ["Auditor"]}, admin)

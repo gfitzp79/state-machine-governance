@@ -19,7 +19,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react'
-import { api, clearSession, getStoredUser } from '../lib/api'
+import { api, clearSession, getStoredUser, getToken, setSession, type User } from '../lib/api'
 import { clearConfigCache, orgInitials, useConfig } from '../lib/config'
 import { cx, initials } from '../lib/format'
 import { Badge } from './ui'
@@ -64,6 +64,23 @@ export default function Layout() {
   const { dark, toggle } = useTheme()
   const [navOpen, setNavOpen] = useState(false)
   const [unread, setUnread] = useState(0)
+  const [, setRolesAt] = useState(0)
+
+  // Roles are read at sign-in and kept in the browser. If an administrator
+  // changed them since, the menus showed what the person used to be allowed.
+  useEffect(() => {
+    api
+      .get<User>('/auth/me')
+      .then((fresh) => {
+        const token = getToken()
+        if (token && JSON.stringify(fresh.roles) !== JSON.stringify(user?.roles)) {
+          setSession(token, fresh)
+          setRolesAt(Date.now())
+        }
+      })
+      .catch(() => undefined)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   useEffect(() => {
     let cancelled = false

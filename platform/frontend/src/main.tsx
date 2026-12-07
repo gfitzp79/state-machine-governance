@@ -3,7 +3,7 @@ import ReactDOM from 'react-dom/client'
 import { HashRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom'
 import './index.css'
 import Layout from './components/Layout'
-import { ToastProvider } from './components/ui'
+import { ToastProvider, ErrorBoundary } from './components/ui'
 import { getToken } from './lib/api'
 
 import Login from './pages/Login'
@@ -31,6 +31,7 @@ function RequireAuth() {
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
+    <ErrorBoundary>
     <ToastProvider>
       <HashRouter>
         <Routes>
@@ -60,5 +61,6 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         </Routes>
       </HashRouter>
     </ToastProvider>
+    </ErrorBoundary>
   </React.StrictMode>,
 )

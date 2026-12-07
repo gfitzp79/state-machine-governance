@@ -83,7 +83,40 @@ export function clearSession() {
   }
 }
 
+/** A read failed. Pages that are still waiting for their first data listen for
+ *  this, so a page whose record does not exist, or whose API is down, says so
+ *  instead of showing a spinner for ever. */
+export const LOAD_FAILED = 'smg:load-failed'
+
+function reportLoadFailure(method: string, err: ApiError) {
+  if (method !== 'GET' || typeof window === 'undefined') return
+  window.dispatchEvent(new CustomEvent(LOAD_FAILED, { detail: { status: err.status, message: err.message } }))
+}
+
+// Writes in flight, by method, path and body. A second identical write made
+// while the first is still running joins it rather than being sent again: a
+// double click on a submit button posted twice, and where the table is
+// append-only, as evidence is, the duplicate was permanent.
+const inflightWrites = new Map<string, Promise<unknown>>()
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  if (method === 'GET') {
+    try {
+      return await send<T>(method, path, body)
+    } catch (err) {
+      if (err instanceof ApiError) reportLoadFailure(method, err)
+      throw err
+    }
+  }
+  const key = method + ' ' + path + ' ' + JSON.stringify(body ?? null)
+  const running = inflightWrites.get(key)
+  if (running) return running as Promise<T>
+  const started = send<T>(method, path, body).finally(() => inflightWrites.delete(key))
+  inflightWrites.set(key, started)
+  return started
+}
+
+async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {}
   const token = getToken()
   if (token) headers.Authorization = `Bearer ${token}`

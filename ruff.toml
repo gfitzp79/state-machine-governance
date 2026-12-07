@@ -1,0 +1,11 @@
+# A deliberately small rule set: the faults that are bugs rather than taste.
+# F covers undefined names, unused imports and redefinitions. A NameError once
+# survived three commits here because nothing read the code before it ran.
+target-version = "py312"
+extend-exclude = ["platform/frontend", "handover"]
+
+[lint]
+select = ["F"]
+# Unused local variables are common in the seed and the tests, where a call is
+# made for its effect and its result is named for the reader.
+ignore = ["F841"]

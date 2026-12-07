@@ -37,12 +37,11 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.governance import CE_RATING_NAMES, governance
+from app.core.governance import governance
 from app.engine.scoring import CE_STRENGTH, ScoringEngine
 from app.modules.control.models import (
     AttackSurface,
     ControlDeployment,
-    ControlObjective,
 )
 from app.modules.risk.models import Risk, RiskControlLink
 from app.modules.threat.models import ThreatComponent, ThreatModel

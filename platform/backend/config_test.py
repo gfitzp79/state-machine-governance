@@ -12,7 +12,6 @@ from __future__ import annotations
 import copy
 import sys
 
-import yaml
 
 from app.core.governance import ConfigError, GovernanceConfig, load_governance
 

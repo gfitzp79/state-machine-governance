@@ -18,6 +18,8 @@ import { api, getToken } from './api'
 
 export interface Branding {
   organisation: { name: string; short_name: string; tagline: string }
+  /** True only where the demo dataset was seeded. */
+  demo?: boolean
 }
 
 export interface GovernanceConfig extends Branding {
@@ -115,6 +117,17 @@ export function useConfig(): Branding | null {
 }
 
 let governanceCache: GovernanceConfig | null = null
+
+/** The rating a score falls in, by the configured bands. The interface carried
+ *  its own copy of the shipped boundaries, so an organisation that moved a
+ *  band saw one rating in the preview and the heatmap and another on the
+ *  record. The shipped boundaries remain only as the fallback while the
+ *  configuration is still loading. */
+export function ratingFor(score: number, bands?: GovernanceConfig['rating_bands'] | null): string {
+  const found = (bands ?? []).find((b) => score >= b.min && score <= b.max)
+  if (found) return found.rating
+  return score >= 20 ? 'Critical' : score >= 15 ? 'High' : score >= 10 ? 'Moderate' : score >= 5 ? 'Moderate-Low' : 'Low'
+}
 
 /** Authenticated: the full operating model, for pages that render the taxonomy. */
 export function useGovernance(): GovernanceConfig | null {

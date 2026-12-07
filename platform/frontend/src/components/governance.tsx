@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react'
 import { Badge, Card, Empty, Spinner, Table } from './ui'
+import { ratingFor, useGovernance } from '../lib/config'
 import { cx, label, ratingFill, tone } from '../lib/format'
 
 export interface CheckResult {
@@ -451,8 +452,8 @@ export function Heatmap({
   counts: Record<string, number>
   onSelect?: (impact: number, likelihood: number) => void
 }) {
-  const band = (score: number) =>
-    score >= 20 ? 'Critical' : score >= 15 ? 'High' : score >= 10 ? 'Moderate' : score >= 5 ? 'Moderate-Low' : 'Low'
+  const bands = useGovernance()?.rating_bands
+  const band = (score: number) => ratingFor(score, bands)
 
   return (
     <div className="overflow-x-auto">
