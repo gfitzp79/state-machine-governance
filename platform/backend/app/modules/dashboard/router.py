@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import APIRouter
 from sqlalchemy import select
 
+from app.modules.identity.sso import sign_in_methods
 from app.core import authz
 from app.core.config import settings
 from app.core.governance import governance
@@ -186,6 +187,8 @@ def public_config() -> dict[str, Any]:
         # Whether the sign-in page may list the demo accounts. They exist only
         # where the demo data was seeded, which production refuses.
         "demo": bool(settings.seed_demo_data and settings.is_development),
+        # Which ways in the sign-in page offers (USR-11).
+        "sign_in": sign_in_methods(),
     }
 
 

@@ -25,6 +25,7 @@ from app.modules.control import invariants as _control_invariants  # noqa: F401
 from app.modules.control import router as control_router
 from app.modules.dashboard import router as dashboard_router
 from app.modules.identity import router as identity_router
+from app.modules.identity import sso as sso_router
 from app.modules.policy import invariants as _policy_invariants  # noqa: F401
 from app.modules.policy import router as policy_router
 from app.modules.risk import invariants as _risk_invariants  # noqa: F401
@@ -138,6 +139,7 @@ authz.register(
     app,
     (
         identity_router.router,
+        sso_router.router,
         risk_router.router,
         control_router.router,
         control_router.assets_router,

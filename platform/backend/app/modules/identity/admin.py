@@ -14,11 +14,13 @@ service layer refusing what the schema would allow.
 
 from __future__ import annotations
 
+import secrets
 from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import String, Text, func, select
 
+from app.core.config import settings
 from app.core.errors import Conflict, Forbidden, NotFound
 from app.core.ownership import ADMIN
 from app.core.security import hash_password, stamp_credentials_changed
@@ -172,7 +174,10 @@ class UserAdmin:
 
     def _check_roles(self, roles: list[str], before: tuple[str, ...] = ()) -> list[str]:
         roles = list(dict.fromkeys(roles))
-        invalid = [r for r in roles if r not in APP_ROLES]
+        # A role the configuration no longer defines may be kept by someone who
+        # already holds it, so removing a role from governance.yml does not
+        # lock every account that had it against editing. It grants nothing.
+        invalid = [r for r in roles if r not in APP_ROLES and r not in before]
         if invalid:
             raise Conflict("unknown roles: " + ", ".join(invalid))
         admin_changes = (ADMIN in roles) != (ADMIN in before)
@@ -220,10 +225,16 @@ class UserAdmin:
 
     # -- operations ---------------------------------------------------------
 
-    def create(self, *, email: str, full_name: str, password: str, job_title: str | None,
+    def create(self, *, email: str, full_name: str, password: str | None, job_title: str | None,
                seniority: str, roles: list[str]) -> User:
         self._require_manager()
         email = email.strip().lower()
+        if password is None:
+            # Someone who will sign in through the identity provider needs no
+            # password here; they get one nobody holds.
+            if not settings.oidc_enabled:
+                raise Conflict("a password is needed: without single sign-on it is the only way in")
+            password = secrets.token_urlsafe(32)
         if self.session.execute(select(User).where(func.lower(User.email) == email)).first():
             raise Conflict("a user with that email already exists")
         roles = self._check_roles(roles)

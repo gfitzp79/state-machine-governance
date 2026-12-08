@@ -268,8 +268,8 @@ The smoke test walks every claim above against a live API, including the full
 cascade and direct-SQL attempts to bypass the service layer.
 
 ```bash
-docker compose exec api python config_test.py     # 48 tests: the configuration layer
-docker compose exec api python smoke_test.py      # 364 tests: the enforcement layer
+docker compose exec api python config_test.py     # 64 tests: the configuration layer
+docker compose exec api python smoke_test.py      # 365 tests: the enforcement layer
 ```
 
 `config_test.py` proves both halves of configurability: that invalid governance
@@ -295,6 +295,16 @@ Two further checks run against the schema rather than the API:
 ```bash
 docker compose exec api alembic check           # models and migrations agree
 docker compose exec api python upgrade_test.py  # 19 tests: migrations run forward and back. DROPS THE DATABASE; development only
+```
+
+Single sign-on is tested against a stand-in OIDC provider the test runs itself,
+inside the API container, so it needs the API started pointing at it:
+
+```bash
+export OIDC_CLIENT_SECRET=$(openssl rand -hex 32)
+OIDC_ISSUER=http://127.0.0.1:9123 OIDC_CLIENT_ID=smg-test OIDC_ALLOWED_DOMAINS=partner.test PASSWORD_SIGN_IN=false PUBLIC_URL=http://localhost:8000 docker compose up -d --wait api
+docker compose exec -e OIDC_CLIENT_SECRET api python sso_test.py  # 30 tests: the full flow, and the forged answers it refuses
+docker compose up -d --wait api                                    # back to the normal settings
 ```
 
 ### Checking the code against the specification
@@ -337,7 +347,7 @@ different people to see the gates and the edit rules behave differently.
 | `ciso@example.com` | Marcus Bell | CISO, Risk_Stakeholder |
 | `control@example.com` | Jonah Weiss | Control_Owner, Control_Operator, System_Owner |
 | `controlanalyst@example.com` | Nadia Haddad | Control_Analyst |
-| `appsec@example.com` | Ines Ferreira | AppSec_Lead, Security_SME |
+| `appsec@example.com` | Ines Ferreira | AppSec_Lead |
 | `sysowner@example.com` | Dmitri Sokolov | System_Owner, Risk_Owner |
 | `owner@example.com` | Elena Vasquez | Risk_Owner |
 | `delivery@example.com` | Sam Okonkwo | Risk_Treatment_Owner |
@@ -376,29 +386,96 @@ port to serve on.
 | `WEB_PORT` | `8080` | Host port for the UI |
 | `POSTGRES_USER` / `_PASSWORD` / `_DB` | `grc` | Database credentials |
 | `GOVERNANCE_CONFIG_FILE` | `./config/governance.yml` | Point at your own file to keep it outside the checkout |
+| `PUBLIC_URL` | `http://localhost:8080` | The address people open. Single sign-on returns to it |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | unset | Single sign-on. See [Signing in with Okta, Entra ID or another provider](#signing-in-with-okta-entra-id-or-another-provider) |
+| `OIDC_NAME` | `single sign-on` | The button reads "Sign in with …" |
+| `OIDC_ALLOWED_DOMAINS` | unset | A first sign-in from these domains creates a read-only account |
+| `OIDC_EMAIL_CLAIM` | `email` | Falls back to `preferred_username` and `upn` |
+| `PASSWORD_SIGN_IN` | `true` | `false` makes single sign-on the only way in |
 
 **`config/governance.yml` is your operating model.** Appetite, taxonomy, roles,
 SLAs. See [docs/CONFIGURATION.md](./docs/CONFIGURATION.md).
 
-### Going to production
+### Going live
 
-This is a reference implementation. Before it carries real governance data:
+The demo dataset is for looking around. Its people own its records, so they
+cannot be deleted (USR-5) or deactivated while named on them (USR-3). Going live
+is a fresh database without it. An Admin or CISO signed in to the demo sees
+these steps in a banner too.
 
-- Set `ENVIRONMENT=production` (it is the default when unset), set
-  `SEED_DEMO_DATA=false`, and generate a real `JWT_SECRET`. The API refuses to
-  start otherwise.
-- Create the first Admin by setting `BOOTSTRAP_ADMIN_EMAIL` and
-  `BOOTSTRAP_ADMIN_PASSWORD` for the first boot. They are read once, while
-  there are no users. Sign in, change the password, and remove them.
-- Replace local password auth with your OIDC provider. `app/core/security.py` is
-  the only file that changes: map group claims onto the same role list and
-  everything downstream is unaffected.
-- Terminate TLS in front of nginx.
+1. In `.env`, set `ENVIRONMENT=production` (the default when unset),
+   `SEED_DEMO_DATA=false`, and a real `JWT_SECRET` (`openssl rand -hex 32`). The
+   API refuses to start in production otherwise.
+2. Set `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD`. They create the
+   first Admin, once, while there are no users. Or set up single sign-on (below)
+   with the same email, and sign in through your provider.
+3. Start from an empty database. **This deletes everything in the current one:**
+
+   ```bash
+   docker compose down -v
+   docker compose up -d
+   ```
+
+4. Sign in, then add your team under **Users and roles**. A preset (Everything,
+   GRC lead, Approver, Contributor, Read-only) ticks a sensible set of roles for
+   each person. Remove the bootstrap lines from `.env`.
+
+Then:
+
+- Terminate TLS in front of nginx, and set `PUBLIC_URL` to the `https://`
+  address.
 - Keep the `scheduler` container running, or run `python -m app.modules.jobs`
   from your own scheduler. Without it, expiries and escalations do not happen.
 - Take the [AI tool lifecycle model](../architecture/ai-tool-lifecycle.md)
   seriously. A tool without a named owner does not advance to Build; a tool
   without prompt telemetry in the SIEM does not enter Production.
+
+### Signing in with Okta, Entra ID or another provider
+
+Any OpenID Connect provider works: Okta, Microsoft Entra ID (formerly Azure AD),
+Google Workspace, Keycloak, and on-premises Active Directory through ADFS. The
+provider proves who someone is; their roles are still given under **Users and
+roles** (USR-11).
+
+1. In the provider, register a **web application** with this sign-in redirect URI:
+   `<PUBLIC_URL>/api/auth/oidc/callback`, for example
+   `http://localhost:8080/api/auth/oidc/callback`.
+2. Put what it gives you in `.env`:
+
+   ```bash
+   PUBLIC_URL=http://localhost:8080
+   OIDC_ISSUER=https://your-org.okta.com
+   OIDC_CLIENT_ID=...
+   OIDC_CLIENT_SECRET=...
+   OIDC_NAME=Okta
+   ```
+
+   | Provider | `OIDC_ISSUER` |
+   |---|---|
+   | Okta | `https://<your-org>.okta.com`, or `.../oauth2/default` for a custom authorisation server |
+   | Entra ID | `https://login.microsoftonline.com/<tenant-id>/v2.0` |
+   | Google | `https://accounts.google.com` |
+   | ADFS | `https://<adfs-host>/adfs` |
+
+3. `docker compose up -d`. The sign-in page now has a **Sign in with Okta** button.
+
+Who gets in:
+
+- **Someone already added under Users and roles**, matched by email. Add people
+  without a password; they will not need one.
+- **Someone from a domain in `OIDC_ALLOWED_DOMAINS`**, on their first sign-in,
+  with a read-only account an administrator then gives roles to. Leave it unset
+  to admit only people you have added.
+- **Nobody else.** They are told to ask an administrator.
+
+When single sign-on works for an Admin, set `PASSWORD_SIGN_IN=false` to make it
+the only way in. The API refuses to start with passwords off and no provider
+configured, so this cannot lock everyone out.
+
+The sign-in is the authorisation-code flow with PKCE, done on the server. The ID
+token's signature is checked against the provider's published keys, along with
+its issuer, audience, expiry and nonce. The platform's own session reaches the
+browser through a one-use HttpOnly cookie, never a URL.
 
 ---
 
@@ -449,8 +526,9 @@ every downgrade.
 engine makes it a follow-on module rather than a rework: the same five files as
 any other domain.
 
-**Authentication** is local password auth. OIDC is a single-file change, as
-described above, but it is not wired to a provider out of the box.
+**Sign-in** is a local password or any OpenID Connect provider. Raw LDAP to an
+on-premises Active Directory is not built: use ADFS, or Entra ID synced from it.
+Roles are given in the platform, never read from the provider's groups (USR-11).
 
 ---
 

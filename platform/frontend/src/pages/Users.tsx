@@ -17,11 +17,19 @@ import { PageHeader } from '../components/Layout'
 import { forgetPeople } from '../components/people'
 import { Badge, Card, Empty, Field, Modal, PageLoader, Table, useToast } from '../components/ui'
 import { cx, formatDateTime, label } from '../lib/format'
+import { useConfig } from '../lib/config'
 
 const MANAGERS = ['Admin', 'CISO']
 
 type RoleDef = { id: string; level: number; description?: string }
-type RoleInfo = { roles: string[]; levels: Record<string, number>; seniority: string[]; definitions: RoleDef[] }
+type RolePreset = { id: string; description: string; roles: string[] }
+type RoleInfo = {
+  roles: string[]
+  levels: Record<string, number>
+  seniority: string[]
+  definitions: RoleDef[]
+  presets?: RolePreset[]
+}
 type Accountable = {
   kind: string
   id: string
@@ -200,8 +208,40 @@ function RolePicker({
   disabled?: boolean
 }) {
   const defs = [...roleInfo.definitions].sort((a, b) => a.level - b.level || a.id.localeCompare(b.id))
+  // A role someone holds that the configuration no longer defines. It grants
+  // nothing; it is shown so it can be seen and unticked.
+  const retired = value.filter((r) => !roleInfo.definitions.some((d) => d.id === r))
+  const presets = roleInfo.presets ?? []
+  const same = (a: string[], b: string[]) => a.length === b.length && a.every((r) => b.includes(r))
   return (
+    <div className="space-y-2">
+    {presets.length > 0 && !disabled && (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-xs text-ink-muted">Start from:</span>
+        {presets.map((p) => (
+          <button
+            key={p.id}
+            id={'preset-' + p.id}
+            type="button"
+            title={p.description + ' (' + p.roles.length + ' roles)'}
+            className={cx('btn-ghost btn-sm', same(p.roles, value) && 'border-accent bg-accent-soft text-accent')}
+            onClick={() => onChange([...p.roles])}
+          >
+            {label(p.id)}
+          </button>
+        ))}
+      </div>
+    )}
     <fieldset disabled={disabled} className="grid gap-1.5 sm:grid-cols-2">
+      {retired.map((r) => (
+        <label key={r} className="flex cursor-pointer items-start gap-2 rounded-lg border border-dashed px-3 py-2 text-sm">
+          <input id={'role-' + r} type="checkbox" className="mt-0.5" checked onChange={() => onChange(value.filter((x) => x !== r))} />
+          <span className="min-w-0">
+            <span className="font-medium text-ink-muted line-through">{label(r)}</span>
+            <span className="block text-xs text-ink-muted">No longer in the configuration, so it grants nothing. Untick to remove it.</span>
+          </span>
+        </label>
+      ))}
       {defs.map((d) => {
         const on = value.includes(d.id)
         return (
@@ -229,6 +269,7 @@ function RolePicker({
         )
       })}
     </fieldset>
+    </div>
   )
 }
 
@@ -269,6 +310,9 @@ function CreateUser({
   onDone: (id: string) => void
 }) {
   const { push } = useToast()
+  const signIn = useConfig()?.sign_in
+  const sso = signIn?.sso ?? null
+  const passwords = signIn?.password !== false
   const [form, setForm] = useState({
     full_name: '',
     email: '',
@@ -288,7 +332,12 @@ function CreateUser({
           e.preventDefault()
           setError(null)
           try {
-            const created = await api.post<User>('/users', { ...form, job_title: form.job_title || null })
+            const created = await api.post<User>('/users', {
+              ...form,
+              job_title: form.job_title || null,
+              // Someone who signs in through the identity provider needs none.
+              password: form.password || null,
+            })
             push({ kind: 'ok', title: 'User created', body: created.full_name })
             onDone(created.id)
           } catch (err) {
@@ -315,9 +364,23 @@ function CreateUser({
               ))}
             </select>
           </Field>
-          <Field label="Initial password" hint="At least 8 characters. Share it out of band.">
-            <input id="new-password" className="field" type="password" required minLength={8} autoComplete="new-password" value={form.password} onChange={(e) => set('password', e.target.value)} />
-          </Field>
+          {passwords && (
+            <Field
+              label="Initial password"
+              hint={
+                sso
+                  ? 'Leave empty for someone who signs in with ' + sso.name + '. Otherwise at least 8 characters, shared out of band.'
+                  : 'At least 8 characters. Share it out of band.'
+              }
+            >
+              <input id="new-password" className="field" type="password" required={!sso} minLength={8} autoComplete="new-password" value={form.password} onChange={(e) => set('password', e.target.value)} />
+            </Field>
+          )}
+          {!passwords && sso && (
+            <p className="self-end text-xs text-ink-muted">
+              They sign in with {sso.name}, using this email address. No password is set.
+            </p>
+          )}
         </div>
         <Field label="Roles">
           <RolePicker roleInfo={roleInfo} value={form.roles} onChange={(r) => set('roles', r)} />

@@ -44,7 +44,8 @@ class LoginRequest(BaseModel):
 class UserCreate(BaseModel):
     email: EmailStr
     full_name: str = Field(min_length=2, max_length=200)
-    password: str = Field(min_length=8)
+    # Not needed for someone who signs in through single sign-on.
+    password: str | None = Field(default=None, min_length=8)
     job_title: str | None = None
     seniority: str = "Manager"
     roles: list[str] = []
@@ -92,6 +93,8 @@ def _user_dict(user: User) -> dict[str, Any]:
 
 @router.post("/auth/login", dependencies=[authz.public("signing in is how a caller becomes known")])
 def login(payload: LoginRequest, session: DbSession) -> dict[str, Any]:
+    if not settings.password_sign_in:
+        raise Forbidden("password sign-in is turned off here. Use " + settings.oidc_name + ".")
     user = session.execute(
         select(User).where(func.lower(User.email) == payload.email.strip().lower())
     ).scalar_one_or_none()
@@ -250,6 +253,7 @@ def roles(user: CurrentUser) -> dict[str, Any]:
         "levels": ROLE_LEVELS,
         "seniority": list(SENIORITY),
         "definitions": governance.role_definitions,
+        "presets": governance.role_presets,
         "ownership_by_severity": governance.ownership_by_severity,
     }
 

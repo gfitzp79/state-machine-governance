@@ -20,6 +20,8 @@ export interface Branding {
   organisation: { name: string; short_name: string; tagline: string }
   /** True only where the demo dataset was seeded. */
   demo?: boolean
+  /** The ways in the sign-in page offers (USR-11). */
+  sign_in?: { password: boolean; sso: { name: string } | null }
 }
 
 export interface GovernanceConfig extends Branding {
@@ -69,6 +71,7 @@ export interface GovernanceConfig extends Branding {
     levels: Record<string, number>
     seniority_ladder: string[]
     ownership_by_severity: Record<string, string>
+    presets?: { id: string; description: string; roles: string[] }[]
   }
   treatment: {
     loe_bands: string[]

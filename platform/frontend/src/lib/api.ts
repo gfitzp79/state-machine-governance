@@ -168,6 +168,14 @@ export const api = {
   del: <T>(path: string) => request<T>('DELETE', path),
 }
 
+/** Collects the session single sign-on has just created. The callback left it
+ *  in an HttpOnly cookie for this one request, so it never sat in a URL. */
+export async function collectSsoSession() {
+  const res = await request<{ token: string; user: User }>('POST', '/auth/oidc/session', {})
+  setSession(res.token, res.user)
+  return res.user
+}
+
 export async function login(email: string, password: string) {
   const res = await request<{ token: string; user: User }>('POST', '/auth/login', {
     email,

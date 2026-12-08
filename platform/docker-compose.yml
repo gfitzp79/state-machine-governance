@@ -37,6 +37,16 @@ services:
       GOVERNANCE_CONFIG: /srv/config/governance.yml
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      # Single sign-on (USR-11). Off unless OIDC_ISSUER is set; see .env.example.
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:${WEB_PORT:-8080}}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_NAME: ${OIDC_NAME:-single sign-on}
+      OIDC_SCOPES: ${OIDC_SCOPES:-openid email profile}
+      OIDC_EMAIL_CLAIM: ${OIDC_EMAIL_CLAIM:-email}
+      OIDC_ALLOWED_DOMAINS: ${OIDC_ALLOWED_DOMAINS:-}
+      PASSWORD_SIGN_IN: ${PASSWORD_SIGN_IN:-true}
     volumes:
       # Your operating model. Edit and `docker compose restart api` to apply.
       - ${GOVERNANCE_CONFIG_FILE:-./config/governance.yml}:/srv/config/governance.yml:ro

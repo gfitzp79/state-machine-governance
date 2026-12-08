@@ -349,6 +349,62 @@ def main() -> int:
              if tuple(shipped_file[e][g]) != MACHINES[e].default_roles(g)]
     check("and the shipped roles are the specification's defaults", not drift, drift[:6])
 
+    section("Role presets fill in the New user form, and are checked")
+    shipped = load_governance()
+    check("no shipped role is left that nothing uses: Security_SME is gone",
+          "Security_SME" not in shipped.roles, shipped.roles)
+    presets = {p["id"]: p for p in shipped.role_presets}
+    check("the shipped presets are Everything, GRC lead, Approver, Contributor and Read-only",
+          list(presets) == ["Everything", "GRC_Lead", "Approver", "Contributor", "Read_only"], list(presets))
+    check('"*" means every role', presets["Everything"]["roles"] == list(shipped.roles))
+    check("every preset names only defined roles",
+          all(r in shipped.roles for p in presets.values() for r in p["roles"]))
+    check("the approver preset is the decision-makers",
+          set(presets["Approver"]["roles"]) == {"CISO", "Risk_Owner", "Risk_Stakeholder", "AppSec_Lead"})
+
+    def _preset(entry):
+        return lambda raw: raw["roles"].__setitem__("presets", [entry])
+
+    rejects("a preset naming an unknown role is refused",
+            _preset({"id": "Bad", "roles": ["Risk_Analyst", "Security_Guru"]}), "Security_Guru")
+    rejects("a preset with no roles is refused", _preset({"id": "Empty", "roles": []}), "at least one role")
+    rejects("a preset with a misspelt key is refused",
+            _preset({"id": "Typo", "role": ["CISO"]}), "unknown keys")
+    rejects("two presets with one name are refused",
+            lambda raw: raw["roles"].__setitem__("presets", [{"id": "A", "roles": ["CISO"]}, {"id": "A", "roles": ["Admin"]}]),
+            "more than once")
+    accepts("presets are optional", lambda raw: raw["roles"].pop("presets"),
+            lambda c: c.role_presets == [])
+
+    section("Single sign-on settings that cannot work are refused (USR-11)")
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    base = {"environment": "development", "jwt_secret": "x" * 40, "seed_demo_data": False, "_env_file": None}
+
+    def settings_error(**overrides):
+        try:
+            Settings(**{**base, **overrides})
+            return ""
+        except ValidationError as exc:
+            return str(exc)
+
+    check("single sign-on is off unless an issuer is set", not Settings(**base).oidc_enabled)
+    check("an issuer without a client id and secret is refused",
+          "OIDC_CLIENT_ID" in settings_error(oidc_issuer="https://idp.example.org"))
+    check("a plain-http issuer is refused outside development",
+          "https://" in settings_error(environment="production", oidc_issuer="http://idp.example.org",
+                                       oidc_client_id="c", oidc_client_secret="s"))
+    check("turning password sign-in off with no single sign-on is refused, since nobody could sign in",
+          "nobody could sign in" in settings_error(password_sign_in=False))
+    good = Settings(**base, oidc_issuer="https://idp.example.org", oidc_client_id="c", oidc_client_secret="s",
+                    password_sign_in=False, oidc_allowed_domains=" Example.org, @partner.test ")
+    check("a complete configuration is accepted, password sign-in off",
+          good.oidc_enabled and not good.password_sign_in)
+    check("allowed domains are read case-insensitively, with or without an @",
+          good.oidc_allowed_domain_list == ["example.org", "partner.test"], good.oidc_allowed_domain_list)
+
     section("Audit entries survive non-primitive values")
     from datetime import date, datetime
     from decimal import Decimal

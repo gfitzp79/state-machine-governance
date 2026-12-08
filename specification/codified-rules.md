@@ -105,6 +105,8 @@ ROLE Security_SME:
   responsibilities: [threat_landscape_context, technical_risk_assessment_support, treatment_architecture_guidance,
                      control_design_review, security_tooling_evaluation]
   CONSTRAINT: consulted on High and Critical risks during assessment and treatment design
+  NOTE: advisory, so it moves no record and edits none. The reference platform
+        ships without it; record the consultation in a comment or the readout
 ```
 
 ### §2.2 Separation Rules (MANDATORY)
@@ -286,7 +288,21 @@ RULE USR-9: after [CUSTOMISE: 5] consecutive failed sign-ins an account is
 RULE USR-10: an installation's first Admin is created from the deployment's
              own configuration, once, while there are no users. After that,
              USR-1 applies
+RULE USR-11: an identity provider may prove who someone is; it does not decide
+             what they may do. A sign-in through it is matched to an account by
+             verified email, and the account's roles and active status apply as
+             they would to a password. Someone with no account is refused,
+             unless the deployment names their email domain, in which case they
+             get an account with [CUSTOMISE: the read-only role] and no other
 ```
+
+**Why the provider does not hand out roles.** For a small team the identity
+provider is somewhere you keep logins, not somewhere you model who accepts a
+risk. Taking roles from its groups would put the decisions this framework
+exists to control into a system that does not audit them, and would let
+whoever administers the directory grant themselves CISO. USR-11 keeps the
+provider to authentication, so USR-1 to USR-7 hold whichever way someone
+signed in.
 
 **Why leaving needs a rule.** Owner fields name people, and the invariants
 check those people hold the role the field implies. Taking a role from someone

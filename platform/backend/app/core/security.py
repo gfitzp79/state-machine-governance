@@ -5,9 +5,8 @@ nothing more: roles, active status and the time the password last changed are
 read from the database on every request, so a role change, a deactivation or a
 password reset takes effect on the next call rather than when the token expires.
 
-In a deployment with an OIDC provider, swap `authenticate` for token validation
-against the provider and map group claims onto the same role list. Nothing else
-in the codebase changes.
+Single sign-on through an OIDC provider is in `modules/identity/sso.py`. It ends
+in the same token as a password sign-in, so nothing here changes for it.
 """
 
 from __future__ import annotations
