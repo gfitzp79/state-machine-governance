@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from app.core.errors import GateBlocked, InvalidTransition
@@ -140,8 +140,20 @@ class Transition:
     gate: str
     preconditions: tuple[Precondition, ...] = ()
     cascades: tuple[str, ...] = ()
-    roles: tuple[str, ...] = ()  # empty means any authenticated role
+    # Who may fire it. Empty means no person: only the platform, as a system
+    # transition. These are the defaults; transitions.<entity>.<gate> in
+    # config/governance.yml replaces them for one organisation.
+    roles: tuple[str, ...] = ()
     description: str = ""
+
+
+# Every lifecycle the application defines, by entity. Lets the start-up check
+# notice configuration for a lifecycle that does not exist.
+MACHINES: dict[str, "StateMachine"] = {}
+
+
+class TransitionConfigError(RuntimeError):
+    """transitions.* in config/governance.yml names something that cannot be applied."""
 
 
 class StateMachine:
@@ -169,6 +181,51 @@ class StateMachine:
             if t.target not in self.states:
                 raise ValueError(entity + ": unknown target state " + t.target)
             self._edges[(t.source, t.target)] = t
+        self._default_roles = {t.gate: t.roles for t in self._edges.values()}
+
+        from app.core.governance import governance
+
+        self.configure_roles(governance.transition_roles.get(entity, {}))
+        MACHINES[entity] = self
+
+    # -- configuration ----------------------------------------------------
+
+    def configure_roles(self, by_gate: dict[str, tuple[str, ...]]) -> None:
+        """Who may fire each gate, as this organisation has set it (PERM-8).
+
+        Every gate's roles were written into its definition, so an organisation
+        whose Risk Committee closes risks, rather than its CISO, had to change
+        code. A gate named here takes the roles given; a gate not named keeps
+        its default. A gate is the unit because it is the decision: one gate
+        may cover several edges, such as sending a risk back to Treatment from
+        any of three phases, and they are one decision with one set of roles.
+        """
+        gates = {t.gate for t in self._edges.values()}
+        system_only = {g for g, r in self._default_roles.items() if not r}
+        for gate, roles in by_gate.items():
+            where = "transitions." + self.entity + "." + gate
+            if gate not in gates:
+                raise TransitionConfigError(
+                    where + ": the " + self.entity.replace("_", " ") + " lifecycle has no "
+                    "gate of that name. Its gates are: " + ", ".join(sorted(gates - system_only))
+                )
+            if gate in system_only:
+                raise TransitionConfigError(
+                    where + ": this transition is made by the platform, on a date or an "
+                    "event, and no person fires it. Remove it from the configuration."
+                )
+            if not roles:
+                raise TransitionConfigError(
+                    where + " is empty, which would leave nobody able to make this "
+                    "decision. Remove the entry to keep the default roles."
+                )
+        for key, t in list(self._edges.items()):
+            roles = tuple(by_gate.get(t.gate, self._default_roles[t.gate]))
+            if roles != t.roles:
+                self._edges[key] = replace(t, roles=roles)
+
+    def default_roles(self, gate: str) -> tuple[str, ...]:
+        return self._default_roles.get(gate, ())
 
     # -- introspection ----------------------------------------------------
 
@@ -215,6 +272,9 @@ class StateMachine:
                     "target": t.target,
                     "gate": t.gate,
                     "roles": list(t.roles),
+                    # Shown so an operator can see what their configuration
+                    # changed, and what the specification recommends.
+                    "default_roles": list(self._default_roles.get(t.gate, ())),
                     "cascades": list(t.cascades),
                     "description": t.description,
                     "preconditions": [

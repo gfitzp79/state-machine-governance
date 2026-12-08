@@ -121,8 +121,9 @@ into a document that can drift.
 
 Your operating model lives in
 [`platform/config/governance.yml`](./platform/config/governance.yml): appetite
-bands, control families, roles, acceptance windows, escalation SLAs, and
-everything this specification marks `[CUSTOMISE]`.
+bands, control families, roles, who may make each lifecycle decision,
+acceptance windows, escalation SLAs, and everything this specification marks
+`[CUSTOMISE]`.
 Aligning the platform to your framework is a file edit and a restart, not a fork.
 See the [configuration guide](./platform/docs/CONFIGURATION.md).
 

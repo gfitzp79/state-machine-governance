@@ -154,7 +154,10 @@ REQUIREMENT_ASSESSMENT_MACHINE = StateMachine(
         Transition(
             source="Not_Applicable",
             target="Applicable",
-            gate="GATE_REQUIREMENT_IN_SCOPE",
+            # Its own gate: reversing an exclusion is an approver's decision,
+            # where first scoping a requirement in is an assessor's, and one
+            # gate name cannot carry two sets of roles (PERM-8).
+            gate="GATE_REQUIREMENT_RESCOPED",
             description="Re-scoped: the exclusion no longer holds.",
             roles=APPROVER,
             preconditions=(

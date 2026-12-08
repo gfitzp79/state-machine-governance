@@ -194,7 +194,32 @@ def governance_config(user: CurrentUser) -> dict[str, Any]:
     """The whole configured operating model: taxonomy, thresholds, roles and
     escalation windows from config/governance.yml. Contains no record data, but
     it does describe how this organisation governs, which is not public."""
-    return governance.public()
+    return {**governance.public(), "transitions": _transition_roles()}
+
+
+def _transition_roles() -> dict[str, list[dict[str, Any]]]:
+    """Who may fire each gate, as the running engine holds it (PERM-8): the
+    configured roles where governance.yml sets them, the defaults otherwise,
+    and which is which. Gates only the platform fires are left out."""
+    from app.engine.state_machine import MACHINES
+
+    out: dict[str, list[dict[str, Any]]] = {}
+    for entity in sorted(MACHINES):
+        machine = MACHINES[entity]
+        rows: dict[str, dict[str, Any]] = {}
+        for t in machine.transitions:
+            if not t.roles:
+                continue
+            step = ("any state" if t.source == "*" else t.source.replace("_", " ")) + " to " + t.target.replace("_", " ")
+            row = rows.setdefault(t.gate, {
+                "gate": t.gate,
+                "steps": [],
+                "roles": list(t.roles),
+                "changed": tuple(t.roles) != machine.default_roles(t.gate),
+            })
+            row["steps"].append(step)
+        out[entity] = [{**r, "steps": ", ".join(r["steps"])} for r in rows.values()]
+    return out
 
 
 @router.get("/engine/machines")

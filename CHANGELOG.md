@@ -13,6 +13,28 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added: who makes each lifecycle decision is configurable (PERM-8)
+
+Every gate's roles were written into its definition, so an organisation whose
+risk committee closes risks, rather than its CISO, had to change code. A new
+`transitions` section in `governance.yml` sets the roles per gate. The shipped
+file lists all 60 gates a person fires, with the roles the specification
+recommends, and a gate left out keeps its default.
+
+- Changing the roles changes who may ask, never what the gate checks. Acts that
+  belong to a named person, such as the owner's readout confirmation and an
+  approver recording their own approval, still apply.
+- The API refuses to start on a lifecycle, gate or role that does not exist, on
+  a gate with no roles, and on giving a person a transition only the platform
+  makes. Each message names the fix.
+- The Settings page has a "Who moves records" tab, marking each gate that
+  differs from the default. The engine's machine descriptions carry both.
+- The compliance gate for reversing an exclusion is now
+  `GATE_REQUIREMENT_RESCOPED`. It shared a name with first scoping a
+  requirement in, which an assessor does, while reversing needs an approver,
+  and one name cannot carry two sets of roles.
+- 15 new configuration tests and 5 new smoke tests (48 and 364 in total).
+
 ### Security: refusal is now the default (PERM-6), and five record types are protected
 
 A review in December 2026 found that the edit permissions added in 0.3.0 covered

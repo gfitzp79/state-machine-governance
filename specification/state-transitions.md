@@ -1,8 +1,10 @@
 # State Transitions Reference
 
-**Version:** 2.6-template | **License:** CC BY 4.0
+**Version:** 2.7-template | **License:** CC BY 4.0
 **Source:** Derived from [Codified Rules Specification](./codified-rules.md) §4-§5 (Risk and Treatment), §9 (Controls), §13 (Policy), §19-§20 (Threat)
 **Purpose:** Complete definition of every lifecycle state machine in the platform, including valid transitions, gate preconditions, blocking rules, and cascade behaviours. Designed for implementation teams to build phase-gate enforcement at the API layer.
+
+> **Roles are defaults.** The roles named on each gate below are the ones this specification recommends. An organisation sets its own per gate ([codified-rules §2.5](./codified-rules.md#25-edit-permissions-mandatory), PERM-8). What each gate checks does not change with them.
 
 > **Design principle:** Every state transition is gated. No phase can be entered until all preconditions are satisfied. Gates are enforced at the API layer, not in UI validation. UI elements may be hidden for convenience but the system does not depend on UI enforcement for correctness.
 
@@ -442,7 +444,7 @@ requirement applies, and whether it is covered.
 |---|---|---|---|---|
 | Not_Assessed | Applicable | `GATE_REQUIREMENT_IN_SCOPE` | Assessor | **AINV-8**: the framework is adopted |
 | Not_Assessed | Not_Applicable | `GATE_REQUIREMENT_EXCLUDED` | Approver | **AINV-1**: a documented justification |
-| Not_Applicable | Applicable | `GATE_REQUIREMENT_IN_SCOPE` | Approver | A reason for re-scoping: reversing an exclusion changes the SoA |
+| Not_Applicable | Applicable | `GATE_REQUIREMENT_RESCOPED` | Approver | A reason for re-scoping: reversing an exclusion changes the SoA |
 | Applicable | Covered | `GATE_REQUIREMENT_COVERED` | Assessor | **AINV-2**: a satisfying link, an Operating objective, a live deployment inside scope |
 | Applicable | Compensating | `GATE_REQUIREMENT_COMPENSATING` | Approver | **AINV-4**: a compensating link, an expiry within the window, and a rationale |
 | Applicable | Gap | `GATE_REQUIREMENT_GAP` | Assessor | None |

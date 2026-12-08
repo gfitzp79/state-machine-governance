@@ -1,6 +1,6 @@
 # GRC Codified Rules Engine: Unified Specification Template
 
-**Version:** 2.6-template | **License:** CC BY 4.0
+**Version:** 2.7-template | **License:** CC BY 4.0
 **Purpose:** Machine-parseable rule set for governance, risk, and compliance platforms. Covers the risk management lifecycle, control management hierarchy, and policy governance layer as a single integrated specification. Designed for organisations to adapt to their own frameworks, appetite statements, and regulatory obligations.
 
 > **How to use this document:** Replace all `[ORGANISATION]` placeholders and review every `[CUSTOMISE]` block against your own governance framework, regulatory requirements, and risk appetite. Parameters marked `RECOMMENDED` reflect industry best practice from ISO 27005, NIST RMF, NIST CSF, and SOC 2/COSO. SLA defaults are aligned to regulated financial services expectations. Adjust thresholds to match your operating environment.
@@ -193,6 +193,12 @@ RULE PERM-1: a record's content is changed only by the roles configured for it
                   System_Owner
 RULE PERM-2: transitions are governed by each gate's own roles (section 1.x),
              and approvals by ROLE-4. Neither is an edit
+RULE PERM-8: who may fire each gate is [CUSTOMISE] per organisation. The roles
+             in state-transitions are the recommended defaults. Changing them
+             changes who may ask, never what the gate checks, and never an act
+             that belongs to a named person (PERM-3). A gate always has at least
+             one role, and a transition the platform makes is never given to a
+             person
 RULE PERM-3: some acts belong to a named person, not a role, and are theirs
              whatever their role: the Risk Owner confirms the readout (RINV-6),
              the approver records the acceptance (ROLE-4)

@@ -327,6 +327,21 @@ class GovernanceConfig:
         raw = _require(self.raw, "permissions.edit")
         return {k: tuple(str(r) for r in (raw.get(k) or ())) for k in self.EDITABLE_RECORDS}
 
+    # -- transition roles ---------------------------------------------------
+
+    @property
+    def transition_roles(self) -> dict[str, dict[str, tuple[str, ...]]]:
+        """Who may fire each gate, by lifecycle (codified-rules 2.5, PERM-8).
+
+        Optional, and per gate: a gate not named keeps the roles its definition
+        gives it. Whether each named gate exists is checked by the lifecycle
+        itself, at start-up, because only it knows its gates."""
+        raw = self.raw.get("transitions") or {}
+        return {
+            str(entity): {str(g): tuple(str(r) for r in (roles or ())) for g, roles in (gates or {}).items()}
+            for entity, gates in raw.items()
+        }
+
     # -- roles ------------------------------------------------------------
 
     @property
@@ -683,6 +698,29 @@ class GovernanceConfig:
                         "permissions.edit." + kind + " names " + role
                         + ", which is not in roles.definitions"
                     )
+
+        # Transition roles name real roles, and a named gate is never left with
+        # none. An empty list would mean nobody can make that decision, which
+        # is never what a blank in a file meant.
+        raw_transitions = self.raw.get("transitions") or {}
+        if not isinstance(raw_transitions, dict):
+            errors.append("transitions must map each lifecycle to its gates")
+            raw_transitions = {}
+        for entity, gates in raw_transitions.items():
+            if not isinstance(gates, dict):
+                errors.append("transitions." + str(entity) + " must map gate names to lists of roles")
+                continue
+            for gate, roles in gates.items():
+                where = "transitions." + str(entity) + "." + str(gate)
+                if not isinstance(roles, list) or not roles:
+                    errors.append(
+                        where + " must list at least one role. Remove the entry to "
+                        "keep the default roles."
+                    )
+                    continue
+                for role in roles:
+                    if role not in self.roles:
+                        errors.append(where + " names " + str(role) + ", which is not in roles.definitions")
 
         # Roles the platform itself depends on.
         for essential in ("Admin", "CISO"):
