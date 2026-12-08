@@ -301,7 +301,7 @@ cascade and direct-SQL attempts to bypass the service layer.
 
 ```bash
 docker compose exec api python config_test.py     # 77 tests: the configuration layer
-docker compose exec api python smoke_test.py      # 402 tests: the enforcement layer
+docker compose exec api python smoke_test.py      # 441 tests: the enforcement layer
 ```
 
 `config_test.py` proves both halves of configurability: that invalid governance

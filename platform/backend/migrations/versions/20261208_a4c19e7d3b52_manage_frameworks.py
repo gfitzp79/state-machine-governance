@@ -7,7 +7,7 @@ ADO-4). Every framework already loaded came from a catalogue file and is in
 use as published, which is what the defaults record.
 
 Revision ID: a4c19e7d3b52
-Revises: f3b7d9a04c61
+Revises: b7e2d4f19a60
 Created: 2026-12-08 10:00:00.000000
 
 """
@@ -18,7 +18,7 @@ import sqlalchemy as sa
 
 
 revision: str = 'a4c19e7d3b52'
-down_revision: str | None = 'f3b7d9a04c61'
+down_revision: str | None = 'b7e2d4f19a60'
 branch_labels: str | None = None
 depends_on: str | None = None
 
