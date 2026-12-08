@@ -24,6 +24,7 @@ the setting means, so you can read the rule before you change the number.
 
 | Section | Governs | Specification |
 |---|---|---|
+| `engine` | The complexity profile an installation starts on: Low, Medium or High, with overrides. Changed afterwards under Settings, Complexity | §25 |
 | `organisation` | Name and tagline shown throughout the UI | None |
 | `scoring.rating_bands` | Where each appetite band starts and stops | codified-rules §1.2 |
 | `scoring.review_cadence_days` | Re-evaluation cadence per rating | §5.4 |
@@ -62,6 +63,16 @@ longer exists, and the enforcement would quietly stop working.
 
 Band *boundaries* are fully configurable. If your appetite says anything at 16 or
 above is Critical, move the boundary; the name stays.
+
+The same reasoning is why the state machines themselves are not editable, and
+why there are complexity profiles instead. A team of one does not need a
+different lifecycle; it needs the parts of this one that exist to coordinate
+a team to get out of the way. A profile switches modules off, relaxes named
+groups of process rules (separation of duties, the formal readout, treatment
+validation), makes some gates fire themselves, and turns off cascades that only
+mean something with a forum to meet. Every state and every gate is still there,
+and a relaxed check is shown as "not required", never as met. See
+[codified-rules §25](../../specification/codified-rules.md#25-complexity-profiles).
 
 ---
 
@@ -254,6 +265,7 @@ changes actually take effect.
 | Appetite thresholds, SLAs, windows | `config/governance.yml` |
 | Taxonomy: families, tiers, sources, frameworks, roles | `config/governance.yml` |
 | Which roles may fire which transition | `config/governance.yml` (`transitions`) |
+| Which modules, process rules, automatic steps and optional cascades run | Settings, Complexity (an Admin, no restart); `engine` sets the starting point |
 | A new precondition on an existing gate | `modules/<domain>/machine.py` |
 | A new invariant | `modules/<domain>/invariants.py` |
 | A new cascade | `modules/cascades.py` |

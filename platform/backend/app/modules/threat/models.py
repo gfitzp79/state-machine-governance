@@ -74,12 +74,9 @@ class ThreatModel(Base, UUIDPrimaryKey, Timestamped):
             "lifecycle_state IN " + str(THREAT_MODEL_STATES),
             name="ck_threat_models_lifecycle_state",
         ),
-        # TINV-2 support: AppSec sign-off must come from someone other than the
-        # system owner. Team membership, not a named individual.
-        CheckConstraint(
-            "appsec_signoff_by IS NULL OR appsec_signoff_by <> system_owner_id",
-            name="ck_threat_models_appsec_independent",
-        ),
+        # TINV-2 support: AppSec sign-off comes from someone other than the
+        # system owner, enforced by trg_threat_models_separation_of_duties,
+        # which follows the complexity profile (PRF-6).
     )
 
     reference: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)

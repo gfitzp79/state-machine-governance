@@ -81,6 +81,12 @@ class CascadeBus:
         actor_id: str | None = None,
         **payload: Any,
     ) -> list[dict[str, Any]]:
+        from app.core import profile
+
+        if not profile.cascade_on(name):
+            # Switched off by the complexity profile (PRF-4). Only the
+            # cascades in app.core.profile can be; the rest always run.
+            return []
         event = CascadeEvent(
             name=name,
             session=session,
@@ -110,11 +116,16 @@ class CascadeBus:
         return effects
 
     def registered(self) -> list[dict[str, Any]]:
+        from app.core import profile
+
         return [
             {
                 "event": name,
                 "handlers": len(handlers),
                 "description": self._descriptions.get(name, ""),
+                "on": profile.cascade_on(name),
+                "optional": name in profile.OPTIONAL_CASCADES
+                or any(name in m.cascades for m in profile.MODULES.values()),
             }
             for name, handlers in sorted(self._handlers.items())
         ]

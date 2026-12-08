@@ -405,6 +405,57 @@ def main() -> int:
     check("allowed domains are read case-insensitively, with or without an @",
           good.oidc_allowed_domain_list == ["example.org", "partner.test"], good.oidc_allowed_domain_list)
 
+    section("The complexity profile an installation starts on is checked (PRF-1, PRF-5)")
+    from app.core import profile as prf
+
+    accepts("no engine section starts on High",
+            lambda r: r.pop("engine", None), lambda c: c.engine_profile == "High")
+    accepts("a named preset is accepted",
+            lambda r: r.__setitem__("engine", {"profile": "Low"}), lambda c: c.engine_profile == "Low")
+    rejects("an unknown profile is refused, naming the three",
+            lambda r: r.__setitem__("engine", {"profile": "Tiny"}), "Low, Medium, High")
+    rejects("an override naming an unknown section is refused",
+            lambda r: r.__setitem__("engine", {"profile": "Low", "overrides": {"gates": {"x": True}}}),
+            "not a section")
+    rejects("an integrity rule cannot be switched off from the file either",
+            lambda r: r.__setitem__("engine", {"profile": "Low", "overrides": {"switches": {"RINV-5": False}}}),
+            "PRF-1")
+    rejects("an override must be true or false",
+            lambda r: r.__setitem__("engine", {"profile": "Low", "overrides": {"modules": {"threat": "yes"}}}),
+            "true or false")
+    low = prf.resolve("Low")
+    check("Low relaxes separation of duties and keeps every module but compliance off",
+          "SEP-1" in low.relaxed_rules and low.modules == {"compliance"}, sorted(low.modules))
+    high = prf.resolve("High")
+    check("High relaxes nothing and automates nothing", not high.relaxed_rules and not high.automatic)
+    check("an automatic step in a module that is off is dropped",
+          "treatment.GATE_TREATMENT_STARTED" not in prf.resolve(
+              "Medium", {"modules": {"treatment": False}}).automatic)
+    integrity = {"AINV-2", "AINV-3", "AINV-4", "CINV-1", "CINV-7", "RINV-1", "RINV-4", "RINV-5",
+                 "RINV-9", "PINV-2", "PINV-9", "TINV-3", "TINV-4"}
+    switchable = {r for s in prf.SWITCHES.values() for r in s.rules}
+    check("no rule that keeps a record true is in any switch (PRF-1)",
+          not integrity & switchable, sorted(integrity & switchable))
+    from app.engine.state_machine import MACHINES
+    check("every automatic step names a gate that exists and that a person could fire",
+          all(any(t.gate == a.gate and t.roles for t in MACHINES[a.entity].transitions)
+              for a in prf.AUTOMATIC.values()), [a.key for a in prf.AUTOMATIC.values()])
+    from app.engine import cascades as bus
+    registered = {c["event"] for c in bus.registered()}
+    named = set(prf.OPTIONAL_CASCADES) | {c for m in prf.MODULES.values() for c in m.cascades}
+    check("every optional cascade exists", named <= registered, sorted(named - registered))
+    sep1 = "Name the owner and the stakeholder. They must be different people (SEP-1)."
+    before = prf.current()
+    try:
+        prf.set_current(prf.resolve("Low", {}))
+        low_text = prf.without_relaxed(sep1)
+        prf.set_current(prf.resolve("High", {}))
+        high_text = prf.without_relaxed(sep1)
+    finally:
+        prf.set_current(before)
+    check("an explanation drops the sentence citing a rule the profile relaxed, and only then (PRF-2)",
+          low_text == "Name the owner and the stakeholder." and high_text == sep1, (low_text, high_text))
+
     section("Audit entries survive non-primitive values")
     from datetime import date, datetime
     from decimal import Decimal

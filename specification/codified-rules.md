@@ -127,7 +127,7 @@ policy, not a control. Each rule below names the layer that makes it impossible.
 
 | Rule | Enforcement |
 |---|---|
-| SEP-1 | Invariant `SEP-1`: `CHECK` constraint on the risk record plus service validation |
+| SEP-1 | Invariant `SEP-1`: trigger `trg_risks_separation_of_duties` on the risk record plus service validation |
 | SEP-2 | Treatment assignment gate: the risk owner is not selectable as treatment owner |
 | SEP-3 | Invariants `RINV-3` and `CINV-3`, checked bidirectionally on assignment |
 | SEP-4 | Role seniority ordering; an approval gate cannot be fired by a delivery role |
@@ -135,6 +135,10 @@ policy, not a control. Each rule below names the layer that makes it impossible.
 
 Sign-off separation in threat modelling follows the same principle and is
 enforced by `TINV-2`: see §19.3.
+
+These rules are mandatory in the High profile, which is the default. A team too
+small to separate duties can switch them off as one group in a lower complexity
+profile; the gates then report them as not required rather than met (§25).
 
 ### §2.3 Ownership by Severity
 
@@ -1836,6 +1840,85 @@ untrue.
 Note the "no OTHER Operating control" clause. Revoking coverage a second control
 still provides would report a gap that does not exist, and a compliance figure
 loses trust faster from a false alarm than from a missed one.
+
+## §25 COMPLEXITY PROFILES
+
+Everything above is the full model: a risk committee, separate security teams,
+a governance forum. A team of one cannot run it as written. Separation of duties
+with one person means inventing a second person, and the forum that confirms a
+readout does not exist. The answer is not an editable state machine. States
+are referenced by database constraints, by the scoring code and by the
+interface; gates, invariants and cascades are code. An editor that let a state
+be renamed or a gate removed would produce an installation the engine cannot
+reason about. So there is one engine, and a profile decides how much of it runs.
+
+### §25.1 What a profile switches
+
+```
+PROFILE ∈ {Low, Medium, High}            # default High: everything in §1..§24
+PROFILE = preset + overrides             # an Admin may override single items
+
+MODULES     treatment, policy, threat, compliance, review   # risk and control always on
+SWITCHES    named groups of process rules, each with the rule ids it relaxes
+AUTOMATIC   gates the platform fires itself once their conditions hold
+CASCADES    deadlines and queues that only mean something with a forum
+```
+
+| Switch | Rules it relaxes | What is lost when it is off |
+|---|---|---|
+| Separation of duties | SEP-1..SEP-5, RINV-3, CINV-3, PE-7, PINV-5.2, TINV-2.3 | One person can hold both sides of a decision |
+| Control evidence before scoring | RINV-8.4 | A risk can be scored before a control is assessed |
+| Formal readout | RINV-6 | No forum sees the risk before its residual is scored |
+| Treatment validation | RINV-12, RINV-12.1, RINV-12.2 | A plan can be presented that nobody checked can be delivered |
+| Governance approval of residual | RESIDUAL.4, RESIDUAL.5 | The analyst's evidenced residual stands without a second approval |
+
+| Preset | Modules on | Switches on | Automatic steps | Optional cascades |
+|---|---|---|---|---|
+| Low | compliance | none | Intake, Preconditions, Readout, control activity activation | none |
+| Medium | treatment, policy, compliance, review | separation of duties, control evidence, treatment validation | Intake, Readout, control activity activation, treatment start | policy re-alignment |
+| High | all | all | none | all |
+
+### §25.2 Rules (MANDATORY)
+
+```
+RULE PRF-1: A profile can only name what is in its catalogue. Integrity rules
+            are never in it: CE evidence (CINV-1), CE ceilings, Critical never
+            accepted (RINV-5), acceptance time-bound (RINV-4), residual needs
+            evidence (RINV-1, RINV-9), append-only history, coverage (§23).
+            A profile naming anything else is refused.
+RULE PRF-2: A relaxed check is reported as relaxed, "Not required in the <X>
+            profile", never as met. Explanations drop sentences that cite only
+            relaxed rules, in the engine and in the interface alike.
+RULE PRF-3: An automatic step is the same gate a person would fire: same
+            preconditions, invariants, cascades and audit, marked automatic.
+            Only the role check is waived. It is taken whenever its conditions
+            hold: at the end of any write, when a profile is applied, and with
+            the scheduled jobs.
+RULE PRF-4: A module switched off is not served (404, code module_off) and is
+            hidden from the interface. Its records are kept and come back when
+            it is switched on. Rules that depend on a module that is off pass
+            (a risk without treatment records needs none validated).
+RULE PRF-5: The profile is held in the database and changed by an Admin under
+            Settings, Complexity, without a restart. governance.yml engine.profile
+            and engine.overrides set the profile an installation starts on.
+            Every change is audited as PROFILE_CHANGED.
+RULE PRF-6: The database follows the profile: separation of duties on risks
+            (SEP-1), policies (PINV-5.2) and threat models (TINV-2.3) is a
+            trigger that reads the relaxed rules, not a fixed CHECK constraint.
+RULE PRF-7: Before a change is applied it can be previewed. The preview lists
+            the records that break a rule being switched back on, the modules
+            being hidden, and the records waiting at a step being made
+            automatic. A record breaking a rule switched back on is not changed;
+            it is refused at its next edit until it is put right.
+```
+
+### §25.3 What a profile does not change
+
+Scoring numbers (rating bands, the 5x5 matrix, the CE model, appetite) are not
+in a profile. They are read when the platform starts and are written into every
+stored rating; changing them live would leave two scales in one register. They
+stay in governance.yml, reviewed and applied with a restart. A profile governs
+the process around scoring, never the arithmetic.
 
 ---
 

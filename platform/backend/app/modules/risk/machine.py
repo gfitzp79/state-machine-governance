@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.core import profile
 from app.engine import Precondition, StateMachine, Transition, TransitionContext
 from app.modules.risk.models import RISK_STATES, Risk
 
@@ -43,19 +44,23 @@ def _ownership_assigned(risk: Risk, _ctx: TransitionContext) -> bool:
 def _has_treatment(risk: Risk, _ctx: TransitionContext) -> bool:
     if risk.treatment_strategy in ("Accept", "Transfer", "Avoid"):
         return True
+    if not profile.module_on("treatment"):
+        # With treatment plans switched off, the strategy is the plan.
+        return True
     return len(risk.treatment_links) > 0
 
 
 def _treatments_validated(risk: Risk, _ctx: TransitionContext) -> bool:
-    """RINV-12. A non-Mitigate strategy has no treatments to validate."""
-    if risk.treatment_strategy != "Mitigate":
+    """RINV-12. A non-Mitigate strategy has no treatments to validate, and
+    neither does an installation with treatment plans switched off."""
+    if risk.treatment_strategy != "Mitigate" or not profile.module_on("treatment"):
         return True
     links = risk.treatment_links
     return bool(links) and all(link.treatment.grc_eng_validated for link in links)
 
 
 def _owners_committed(risk: Risk, _ctx: TransitionContext) -> bool:
-    if risk.treatment_strategy != "Mitigate":
+    if risk.treatment_strategy != "Mitigate" or not profile.module_on("treatment"):
         return True
     links = risk.treatment_links
     return bool(links) and all(link.treatment.owner_committed for link in links)
@@ -86,9 +91,13 @@ def _residual_gate(condition: str):
 
 def _treatments_complete(risk: Risk, _ctx: TransitionContext) -> bool:
     """Residual gate condition 1 read from the treatment records themselves
-    rather than from a flag someone ticked."""
+    rather than from a flag someone ticked. With treatment plans switched
+    off there are no records to read, and the analyst's confirmation is the
+    evidence instead."""
     if risk.treatment_strategy != "Mitigate":
         return True
+    if not profile.module_on("treatment"):
+        return bool(risk.gate_mitigations_implemented)
     links = risk.treatment_links
     return bool(links) and all(link.treatment.is_complete for link in links)
 

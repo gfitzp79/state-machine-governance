@@ -44,11 +44,9 @@ class Policy(Base, UUIDPrimaryKey, Timestamped):
         CheckConstraint(
             "lifecycle_state IN " + str(POLICY_STATES), name="ck_policies_lifecycle_state"
         ),
-        # PINV-5 at the schema layer: no self-approval, ever.
-        CheckConstraint(
-            "approved_by IS NULL OR policy_owner_id IS NULL OR approved_by <> policy_owner_id",
-            name="ck_policies_no_self_approval",
-        ),
+        # PINV-5's no-self-approval is enforced at the schema layer by the
+        # trigger trg_policies_separation_of_duties, which follows the
+        # complexity profile (PRF-6): a CHECK constraint cannot.
     )
 
     reference: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)

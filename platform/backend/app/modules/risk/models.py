@@ -94,12 +94,9 @@ class Risk(Base, UUIDPrimaryKey, Timestamped):
             "OR inherent_rating IS DISTINCT FROM 'Critical'",
             name="ck_risks_critical_never_accepted",
         ),
-        # SEP-1: the decision maker is never their own oversight.
-        CheckConstraint(
-            "risk_owner_id IS NULL OR risk_stakeholder_id IS NULL "
-            "OR risk_owner_id <> risk_stakeholder_id",
-            name="ck_risks_sep1_owner_not_stakeholder",
-        ),
+        # SEP-1, the decision maker is never their own oversight, is enforced
+        # at the schema layer by trg_risks_separation_of_duties, which follows
+        # the complexity profile (PRF-6).
     )
 
     reference: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)

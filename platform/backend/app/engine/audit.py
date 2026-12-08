@@ -56,7 +56,9 @@ class AuditTrail:
         entity_id: str | UUID,
         gate_result: Any,
         cascade_effects: list[dict[str, Any]] | None = None,
+        automatic: bool = False,
     ) -> None:
+        extra = {"automatic": "taken by the platform under the complexity profile (PRF-3)"} if automatic else {}
         AuditTrail.record(
             session,
             actor_id=actor_id,
@@ -69,6 +71,7 @@ class AuditTrail:
                 "to": gate_result.target,
                 "gate_evaluation": [c.as_dict() for c in gate_result.checks],
                 "cascades": AuditTrail.jsonable(cascade_effects or []),
+                **extra,
             },
         )
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any
 
+from app.core import profile
 from app.core.errors import Conflict, Forbidden, NotFound
 from app.core.governance import governance
 from app.core.model_base import utcnow
@@ -908,7 +909,7 @@ class ThreatModelService(LifecycleService[ThreatModel]):
                 raise Conflict(
                     "TINV-2: AppSec sign-off requires AppSec_Lead or AppSec_Engineer"
                 )
-            if self.actor_id == tm.system_owner_id:
+            if self.actor_id == tm.system_owner_id and not profile.relaxed("TINV-2.3"):
                 raise Conflict(
                     "TINV-2: the System Owner cannot provide the AppSec signature. "
                     "The two signatures must be independent."

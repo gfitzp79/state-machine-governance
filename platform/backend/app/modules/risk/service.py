@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from typing import Any
 
+from app.core import profile
 from app.core.errors import Conflict, Forbidden, NotFound
 from app.core.governance import governance
 from app.core.service import LifecycleService
@@ -82,7 +83,7 @@ class RiskService(LifecycleService[Risk]):
         if len(readout) < len(changes):
             self.require_edit(entity=risk)
         new_owner = changes.get("risk_owner_id")
-        if new_owner and new_owner != risk.risk_owner_id:
+        if new_owner and new_owner != risk.risk_owner_id and not profile.relaxed("SEP-2"):
             # SEP-2 was checked when a treatment was linked and nowhere else,
             # so naming the treatment's owner as Risk Owner afterwards got
             # round it.
@@ -430,7 +431,11 @@ class RiskService(LifecycleService[Risk]):
             raise NotFound("control objective " + objective_id + " not found")
 
         # RINV-3 / SEP-3, refused at the point of linking rather than later.
-        if risk.risk_owner_id and objective.control_owner_id == risk.risk_owner_id:
+        if (
+            risk.risk_owner_id
+            and objective.control_owner_id == risk.risk_owner_id
+            and not profile.relaxed("SEP-3")
+        ):
             raise Conflict(
                 "RINV-3 (SEP-3): " + objective.reference + " is owned by this risk's Risk "
                 "Owner. A control owner cannot influence the scoring of a risk they own."
@@ -494,7 +499,11 @@ class RiskService(LifecycleService[Risk]):
         if any(link.treatment_id == treatment_id for link in risk.treatment_links):
             raise Conflict("treatment already linked to this risk")
         # SEP-2: the decision maker is not the executor.
-        if treatment.treatment_owner_id and treatment.treatment_owner_id == risk.risk_owner_id:
+        if (
+            treatment.treatment_owner_id
+            and treatment.treatment_owner_id == risk.risk_owner_id
+            and not profile.relaxed("SEP-2")
+        ):
             raise Conflict(
                 "SEP-2: the Risk Owner cannot also own the treatment. The decision maker "
                 "and the executor must be different people."

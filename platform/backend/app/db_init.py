@@ -262,6 +262,18 @@ def bootstrap() -> None:
     finally:
         session.close()
 
+    # The complexity profile, created from governance.yml on the first boot
+    # and read from the database after that (PRF-5).
+    from app.core import profile_store
+
+    session = SessionLocal()
+    try:
+        effective = profile_store.load(session)
+        session.commit()
+        logger.info("complexity profile: %s", effective.profile)
+    finally:
+        session.close()
+
     _bootstrap_admin()
 
     if fresh and settings.seed_demo_data:

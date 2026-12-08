@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from '../lib/api'
 import { PageHeader } from '../components/Layout'
 import { Badge, Card, PageLoader, Table, Tabs } from '../components/ui'
@@ -10,6 +11,7 @@ export default function Engine() {
   const [invariants, setInvariants] = useState<any>(null)
   const [cascades, setCascades] = useState<any>(null)
   const [scoring, setScoring] = useState<any>(null)
+  const [profile, setProfile] = useState<any>(null)
   const [tab, setTab] = useState('machines')
 
   useEffect(() => {
@@ -17,9 +19,18 @@ export default function Engine() {
     api.get('/engine/invariants').then(setInvariants).catch(() => undefined)
     api.get('/engine/cascades').then(setCascades).catch(() => undefined)
     api.get('/engine/scoring').then(setScoring).catch(() => undefined)
+    api.get('/engine/profile').then(setProfile).catch(() => undefined)
   }, [])
 
-  if (!machines || !invariants || !cascades || !scoring) return <PageLoader />
+  if (!machines || !invariants || !cascades || !scoring || !profile) return <PageLoader />
+
+  const relaxedCount = invariants.all.filter((i: any) => i.relaxed).length
+  const automaticCount = Object.values(machines).reduce(
+    (sum: number, m: any) => sum + m.transitions.filter((t: any) => t.automatic).length,
+    0,
+  )
+  const modulesOff = profile.modules.filter((m: any) => !m.on)
+  const cascadesOff = cascades.events.filter((e: any) => e.on === false).length
 
   const machineCount = Object.keys(machines).length
   const transitionCount = Object.values(machines).reduce(
@@ -46,9 +57,30 @@ export default function Engine() {
             <span className="chip border-line bg-surface-sunken text-ink-muted">
               {cascades.events.length} cascade events
             </span>
+            <span className="chip border-accent text-accent">{profile.profile} profile</span>
           </>
         }
       />
+
+      {(relaxedCount > 0 || automaticCount > 0 || modulesOff.length > 0 || cascadesOff > 0) && (
+        <div className="mb-4 rounded-lg border bg-surface-sunken px-4 py-3 text-sm text-ink-muted">
+          This installation runs the <span className="font-medium text-ink">{profile.profile}</span> complexity
+          profile.{' '}
+          {[
+            modulesOff.length && `${modulesOff.map((m: any) => m.label).join(', ')} switched off`,
+            profile.relaxed_rules.length && `rules relaxed: ${profile.relaxed_rules.join(', ')}`,
+            automaticCount && `${automaticCount} automatic step${automaticCount === 1 ? '' : 's'}`,
+            cascadesOff && `${cascadesOff} cascade${cascadesOff === 1 ? '' : 's'} off`,
+          ]
+            .filter(Boolean)
+            .join('; ')}
+          . Each is marked below. Everything else is enforced as listed.{' '}
+          <Link to="/settings" className="text-accent hover:underline">
+            Change it in Settings
+          </Link>
+          .
+        </div>
+      )}
 
       <div className="mb-5">
         <Tabs
@@ -93,8 +125,13 @@ export default function Engine() {
         >
           <Table columns={['Event', 'Handlers', 'Behaviour']}>
             {cascades.events.map((e: any) => (
-              <tr key={e.event} className="hover:bg-surface-sunken/60">
-                <td className="table-cell mono whitespace-nowrap text-ink">{e.event}</td>
+              <tr key={e.event} className={cx('hover:bg-surface-sunken/60', e.on === false && 'opacity-60')}>
+                <td className="table-cell mono whitespace-nowrap text-ink">
+                  <span className={cx(e.on === false && 'line-through')}>{e.event}</span>
+                  {e.on === false && (
+                    <span className="chip ml-1.5 border-dashed font-sans text-ink-faint">Off in this profile</span>
+                  )}
+                </td>
                 <td className="table-cell text-sm tabular-nums text-ink-muted">{e.handlers}</td>
                 <td className="table-cell text-sm text-ink-muted">{e.description || '—'}</td>
               </tr>

@@ -2184,6 +2184,169 @@ def main() -> int:
     status, body = call("POST", "/auth/login", {"email": "lock.me@example.com", "password": victim_pw_reset})
     check("an Admin's reset clears the lock", status == 200, (status, body.get("message")))
 
+    section("Complexity profiles: Low, Medium and High over one engine (PRF-1..7)")
+    admin = login("admin@example.com")
+    _, prof = call("GET", "/engine/profile", token=analyst)
+    check("an installation starts on High, with every module and rule on and no automatic step",
+          prof.get("profile") == "High" and all(m["on"] for m in prof["modules"])
+          and prof["relaxed_rules"] == [] and not any(a["on"] for a in prof["automatic"]), prof.get("profile"))
+    check("the three presets are served with what each switches", set(prof.get("presets", {})) == {"Low", "Medium", "High"})
+    status, _ = call("PUT", "/engine/profile", {"profile": "Low"}, analyst)
+    check("only an Admin changes the profile", status == 403, status)
+    status, body = call("PUT", "/engine/profile",
+                        {"profile": "Low", "overrides": {"switches": {"AINV-2": False}}}, admin)
+    check("a rule that keeps records true cannot be switched off by any profile (PRF-1)",
+          status == 409 and "PRF-1" in str(body.get("message")), (status, body.get("message")))
+    status, body = call("PUT", "/engine/profile", {"profile": "Tiny"}, admin)
+    check("an unknown profile is refused, naming the three", status == 409 and "Low" in str(body.get("message")), status)
+    status, body = call("PUT", "/engine/profile", {"profile": "Low", "dry_run": True}, admin)
+    check("a dry run shows what a change would do without making it (PRF-7)",
+          status == 200 and body.get("saved") is False
+          and {"threat", "policy"} <= {m["module"] for m in body["impact"]["modules_hidden"]}, (status, body.get("impact")))
+    _, prof = call("GET", "/engine/profile", token=analyst)
+    check("and nothing changed", prof.get("profile") == "High", prof.get("profile"))
+
+    waiting = {w["entity"]: w for w in body["impact"].get("waiting_at_automatic_steps", [])}
+    check("the dry run counts the records waiting at a step it makes automatic",
+          waiting.get("risk", {}).get("count", 0) >= 1 and "Preconditions" in waiting["risk"]["states"], waiting)
+
+    status, body = call("PUT", "/engine/profile", {"profile": "Low"}, admin)
+    check("an Admin moves the installation to Low", status == 200 and body.get("saved") is True, (status, body.get("message")))
+    advanced = body.get("impact", {}).get("advanced", [])
+    check("records already waiting at a step made automatic move on when the profile is applied (PRF-3)",
+          len(advanced) >= 1, advanced)
+    stuck, explanations = [], []
+    for r in call("GET", "/risks", token=analyst)[1]:
+        if r["lifecycle_state"] not in ("Intake", "Preconditions", "Readout"):
+            continue
+        _, gates = call("GET", "/risks/" + r["id"] + "/gates", token=analyst)
+        if any(g.get("automatic") and g.get("passed") for g in gates):
+            stuck.append(r["reference"])
+        explanations += [c["detail"] for g in gates for c in g["checks"] if not c["passed"]]
+    check("and none is left sitting at an automatic step whose conditions hold", stuck == [], stuck)
+    check("a failing check's explanation leaves out what a relaxed rule would have asked (PRF-2)",
+          not any("(SEP-1)" in d for d in explanations), [d for d in explanations if "SEP-1" in d])
+    status, jobs = call("POST", "/engine/jobs/run", {}, ciso)
+    check("the scheduled jobs offer waiting records their automatic step too",
+          status == 200 and "automatic_steps" in jobs and jobs.get("failed") == {}, (status, jobs.get("failed")))
+    status, body = call("GET", "/policies", token=analyst)
+    check("a module switched off is not served (PRF-4)", status == 404 and body.get("code") == "module_off", (status, body))
+    status, _ = call("GET", "/threat-models", token=analyst)
+    check("threat modelling is off in Low", status == 404, status)
+    status, _ = call("GET", "/compliance/frameworks", token=analyst)
+    check("compliance stays on in Low", status == 200, status)
+    _, gov = call("GET", "/config/governance", token=analyst)
+    check("the interface is told which modules to show", gov.get("engine", {}).get("modules") == ["compliance"], gov.get("engine"))
+    check("and which rules are relaxed, so no page words them as required",
+          "SEP-1" in gov["engine"].get("relaxed_rules", []), gov.get("engine"))
+    _, machines_now = call("GET", "/engine/machines", token=analyst)
+    intake = next(t for t in machines_now["risk"]["transitions"] if t["gate"] == "GATE_INTAKE_COMPLETE")
+    scoring = next(t for t in machines_now["risk"]["transitions"] if t["gate"] == "GATE_PRECONDITIONS_MET")
+    check("the Engine page is drawn from the profile in force: automatic steps are marked",
+          intake["automatic"] is True and machines_now["policy"]["module_on"] is False, intake)
+    check("and so are the checks it relaxes",
+          next(p for p in scoring["preconditions"] if p["id"] == "RINV-8.4")["relaxed"] is True
+          and next(p for p in scoring["preconditions"] if p["id"] == "RINV-8.1")["relaxed"] is False)
+    _, catalogue = call("GET", "/engine/invariants", token=analyst)
+    by_id = {i["id"]: i for i in catalogue["all"]}
+    check("separation of duties is relaxed in Low; AINV-2 and RINV-5 never are",
+          by_id["SEP-1"]["relaxed"] and not by_id["AINV-2"]["relaxed"] and not by_id["RINV-5"]["relaxed"])
+    _, cascade_list = call("GET", "/engine/cascades", token=analyst)
+    on = {c["event"]: c["on"] for c in cascade_list["events"]}
+    check("optional cascades are off in Low, the ones that keep records true are not",
+          on.get("risk.admitted") is False and on.get("control.failed") is True, on)
+
+    sysowner_token = login("sysowner@example.com")
+    _, so_me = call("GET", "/auth/me", token=sysowner_token)
+    status, _ = call("PATCH", "/users/" + so_me["id"],
+                     {"roles": sorted(set(so_me["roles"]) | {"Risk_Stakeholder"})}, admin)
+    status, solo = call("POST", "/risks", {
+        "title": "One-person risk", "cause": "A single admin account", "threat_event": "It is phished",
+        "vulnerability": "No second factor", "impact_statement": "Customer payments stop for a day",
+        "risk_owner_id": so_me["id"], "risk_stakeholder_id": so_me["id"]}, analyst)
+    check("in Low one person can own a risk and oversee it (SEP-1 relaxed)", status == 201, (status, solo))
+    _, solo = call("GET", "/risks/" + solo["id"], token=analyst)
+    check("and a complete risk passes Intake by itself (PRF-3)", solo.get("lifecycle_state") == "Preconditions",
+          solo.get("lifecycle_state"))
+    _, trail = call("GET", "/audit?entity_type=risk&entity_id=" + solo["id"], token=admin)
+    auto = [a for a in trail if a["action"] == "STATE_TRANSITION"]
+    check("the automatic step is a real, audited transition, marked as taken by the platform",
+          auto and "automatic" in auto[0]["changed_fields"], [a["changed_fields"].get("gate") for a in auto])
+    _, gates = call("GET", "/risks/" + solo["id"] + "/gates", token=analyst)
+    gate_rows = gates if isinstance(gates, list) else gates.get("gates", [])
+    relaxed_checks = [c for g in gate_rows for c in g.get("checks", []) if c.get("relaxed")]
+    check("a relaxed check is reported as not required, never as met (PRF-2)",
+          any(c["id"] == "RINV-8.4" and "Not required" in c["detail"] for c in relaxed_checks), relaxed_checks)
+    try:
+        sql("UPDATE risks SET title = title WHERE id = :id", id=solo["id"])
+        direct_ok = True
+    except Exception:
+        direct_ok = False
+    check("the database follows the profile too: a direct write is allowed in Low (PRF-6)", direct_ok)
+
+    # A team of one takes a mitigated risk all the way to Monitoring: no
+    # treatment records, no forum, no second approver, and every rule that
+    # keeps the record true still applied.
+    _, analyst_me = call("GET", "/auth/me", token=analyst)
+    _, walk = call("POST", "/risks", {
+        "title": "Solo lifecycle", "cause": "Shared admin password", "threat_event": "It leaks",
+        "vulnerability": "No rotation", "impact_statement": "Customer data is exposed",
+        "tier": "Tier_2", "tier_rationale": "One business process",
+        "risk_owner_id": so_me["id"], "risk_stakeholder_id": so_me["id"],
+        "risk_analyst_id": analyst_me["id"]}, analyst)
+    call("PATCH", "/risks/" + walk["id"], {"pre_true_risk_confirmed": True}, analyst)
+    _, walk_now = call("GET", "/risks/" + walk["id"], token=analyst)
+    check("confirming the last precondition starts scoring by itself; no control evidence is needed in Low",
+          walk_now["lifecycle_state"] == "Scoring", walk_now["lifecycle_state"])
+    call("POST", "/risks/" + walk["id"] + "/score/inherent", {
+        "impact": 4, "likelihood": 3, "impact_justification": "Regulatory exposure",
+        "likelihood_justification": "Seen at peers"}, analyst)
+    call("POST", "/risks/" + walk["id"] + "/transition", {"target": "Treatment"}, analyst)
+    call("POST", "/risks/" + walk["id"] + "/treatment-decision",
+         {"treatment_strategy": "Mitigate", "control_framework_mapping": "AC-2"}, analyst)
+    status, body = call("POST", "/risks/" + walk["id"] + "/transition", {"target": "Readout"}, analyst)
+    _, walk_now = call("GET", "/risks/" + walk["id"], token=analyst)
+    check("with treatment plans off, the strategy is the plan, and readout is passed through",
+          status == 200 and walk_now["lifecycle_state"] == "Evidence_Residual", (status, body.get("message"), walk_now["lifecycle_state"]))
+    status, body = call("POST", "/risks/" + walk["id"] + "/residual/unlock", {}, analyst)
+    check("residual stays locked until the analyst confirms the mitigation, with evidence",
+          status == 409 and "RESIDUAL.1" in str(body.get("message")) and "RESIDUAL.2" in str(body.get("message")),
+          (status, body.get("message")))
+    call("PATCH", "/risks/" + walk["id"], {"gate_mitigations_implemented": True, "gate_evidence_provided": True,
+                                           "evidence_ref": "CHG-1042", "gate_effectiveness_confirmed": True}, analyst)
+    status, _ = call("POST", "/risks/" + walk["id"] + "/residual/unlock", {}, analyst)
+    call("POST", "/risks/" + walk["id"] + "/score/residual", {
+        "residual_impact": 4, "residual_likelihood": 3, "residual_impact_rationale": "Unchanged",
+        "residual_likelihood_rationale": "No control credit claimed"}, analyst)
+    status, body = call("POST", "/risks/" + walk["id"] + "/transition", {"target": "Monitoring"}, analyst)
+    check("and one person reaches Monitoring without a governance approver",
+          status == 200, (status, body.get("message")))
+
+    status, body = call("PUT", "/engine/profile", {"profile": "High", "dry_run": True}, admin)
+    breaking = {b["rule"]: b for b in body["impact"]["records_breaking_new_rules"]}
+    check("tightening lists the records that break a rule being switched back on (PRF-7)",
+          solo["reference"] in breaking.get("SEP-1", {}).get("records", []), body["impact"]["records_breaking_new_rules"])
+    status, body = call("PUT", "/engine/profile", {"profile": "High"}, admin)
+    check("and High is restored", status == 200 and body.get("profile") == "High", status)
+    try:
+        sql("UPDATE risks SET title = title WHERE id = :id", id=solo["id"])
+        refused = False
+    except Exception as exc:
+        refused = "SEP-1" in str(exc)
+    check("back on High, the database refuses that record until it is put right", refused)
+    sql("UPDATE risks SET risk_stakeholder_id = (SELECT id FROM users WHERE email = 'ciso@example.com') "
+        "WHERE id IN (:a, :b)", a=solo["id"], b=walk["id"])
+    status, _ = call("GET", "/policies", token=analyst)
+    check("a module switched back on returns with its records", status == 200, status)
+    status, body = call("PUT", "/engine/profile", {
+        "profile": "High", "overrides": {"modules": {"threat": False}, "automatic": {"risk.GATE_INTAKE_COMPLETE": True}}}, admin)
+    check("an override changes one switch on top of a preset",
+          status == 200 and body.get("overrides") == {"modules": {"threat": False}, "automatic": {"risk.GATE_INTAKE_COMPLETE": True}}
+          and not next(m for m in body["modules"] if m["key"] == "threat")["on"], body.get("overrides"))
+    _, trail = call("GET", "/audit?entity_type=engine_profile", token=admin)
+    check("every profile change is audited", len([a for a in trail if a["action"] == "PROFILE_CHANGED"]) >= 3, len(trail))
+    call("PUT", "/engine/profile", {"profile": "High"}, admin)
+
     section("Two people act on one record at the same moment")
     import threading
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from app.core import profile
 from app.core.errors import Conflict, Forbidden, NotFound
 from app.core.governance import governance
 from app.core.model_base import utcnow
@@ -174,7 +175,7 @@ class PolicyService(LifecycleService[Policy]):
                 "approve this policy themselves."
             )
 
-        if approver_id == policy.policy_owner_id:
+        if approver_id == policy.policy_owner_id and not profile.relaxed("PINV-5.2"):
             raise Conflict(
                 "PINV-5: a policy owner cannot approve their own policy. "
                 "Approval requires CISO or above."

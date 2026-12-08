@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, CheckCircle2, ShieldCheck } from 'lucide-react'
 import { api, ApiError, getStoredUser } from '../lib/api'
 import { PageHeader } from '../components/Layout'
+import { useGovernance, withoutRelaxed } from '../lib/config'
 import { PersonSelect } from '../components/people'
 import { ReadOnlyNote } from '../lib/permissions'
 import { Badge, Card, Detail, Empty, Field, PageLoader, useToast } from '../components/ui'
@@ -12,6 +13,7 @@ import { cx, formatDate, formatDateTime, label } from '../lib/format'
 export default function TreatmentDetail() {
   const { id = '' } = useParams()
   const me = getStoredUser()
+  const config = useGovernance()
   const [t, setT] = useState<any>(null)
   const [users, setUsers] = useState<any[]>([])
   const [busy, setBusy] = useState<string | null>(null)
@@ -110,7 +112,10 @@ export default function TreatmentDetail() {
         <Card
           className="lg:col-span-2"
           title="RINV-12: the two confirmations"
-          subtitle="A treatment cannot be presented at readout without both. They must come from different people (SEP-5)."
+          subtitle={withoutRelaxed(
+            'A treatment cannot be presented at readout without both. They must come from different people (SEP-5).',
+            config,
+          )}
         >
           <div className="grid gap-3 sm:grid-cols-2">
             <div

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+from app.core import profile
 from app.core import ownership
 from app.core.governance import governance
 from app.engine import BOTH, SERVICE, Invariant, invariants
@@ -44,7 +45,7 @@ def _dual_signoff(model: ThreatModel, _ctx) -> bool:
     return (
         bool(model.appsec_signoff_by)
         and bool(model.owner_signoff_by)
-        and model.appsec_signoff_by != model.owner_signoff_by
+        and (model.appsec_signoff_by != model.owner_signoff_by or profile.relaxed("TINV-2.3"))
     )
 
 

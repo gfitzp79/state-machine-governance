@@ -11,10 +11,13 @@ from datetime import date, timedelta
 from typing import Any
 
 from fastapi import APIRouter
+from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.modules.identity.sso import sign_in_methods
 from app.core import authz
+from app.core import profile as prf
+from app.core import profile_store
 from app.core.config import settings
 from app.core.governance import governance
 from app.core.security import CurrentUser, DbSession
@@ -193,11 +196,23 @@ def public_config() -> dict[str, Any]:
 
 
 @router.get("/config/governance")
-def governance_config(user: CurrentUser) -> dict[str, Any]:
+def governance_config(session: DbSession, user: CurrentUser) -> dict[str, Any]:
     """The whole configured operating model: taxonomy, thresholds, roles and
     escalation windows from config/governance.yml. Contains no record data, but
     it does describe how this organisation governs, which is not public."""
-    return {**governance.public(), "transitions": _transition_roles()}
+    _current(session)
+    effective = prf.current()
+    return {
+        **governance.public(),
+        "transitions": _transition_roles(),
+        # The interface shows only the modules switched on (PRF-4), and words
+        # nothing as required that the profile has relaxed (PRF-2).
+        "engine": {
+            "profile": effective.profile,
+            "modules": sorted(effective.modules),
+            "relaxed_rules": sorted(effective.relaxed_rules),
+        },
+    }
 
 
 def _transition_roles() -> dict[str, list[dict[str, Any]]]:
@@ -225,26 +240,66 @@ def _transition_roles() -> dict[str, list[dict[str, Any]]]:
     return out
 
 
+def _current(session: Any) -> None:
+    # Reading the engine's shape starts a transaction, which brings the
+    # complexity profile in this process up to date with the database.
+    session.connection()
+
+
 @router.get("/engine/machines")
-def machines(user: CurrentUser) -> dict[str, Any]:
-    """Every lifecycle in the platform, as the engine holds it."""
-    return {
-        "risk": RISK_MACHINE.describe(),
-        "control_objective": CONTROL_OBJECTIVE_MACHINE.describe(),
-        "control_activity": CONTROL_ACTIVITY_MACHINE.describe(),
-        "control_deployment": CONTROL_DEPLOYMENT_MACHINE.describe(),
-        "policy": POLICY_MACHINE.describe(),
-        "policy_exception": POLICY_EXCEPTION_MACHINE.describe(),
-        "treatment": TREATMENT_MACHINE.describe(),
-        "threat_model": THREAT_MODEL_MACHINE.describe(),
-        "control_review": CONTROL_REVIEW_MACHINE.describe(),
-        "requirement_assessment": REQUIREMENT_ASSESSMENT_MACHINE.describe(),
-    }
+def machines(session: DbSession, user: CurrentUser) -> dict[str, Any]:
+    """Every lifecycle in the platform, as the engine holds it, with what the
+    complexity profile does to each part of it."""
+    _current(session)
+    out = {}
+    for m in (
+        RISK_MACHINE, CONTROL_OBJECTIVE_MACHINE, CONTROL_ACTIVITY_MACHINE,
+        CONTROL_DEPLOYMENT_MACHINE, POLICY_MACHINE, POLICY_EXCEPTION_MACHINE,
+        TREATMENT_MACHINE, THREAT_MODEL_MACHINE, CONTROL_REVIEW_MACHINE,
+        REQUIREMENT_ASSESSMENT_MACHINE,
+    ):
+        module = prf.MACHINE_MODULE.get(m.entity)
+        out[m.entity] = {
+            **m.describe(),
+            "module": module,
+            "module_on": module is None or prf.module_on(module),
+        }
+    return out
+
+
+class ProfileChange(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    profile: str
+    overrides: dict[str, dict[str, bool]] = {}
+    dry_run: bool = False
+
+
+@router.get("/engine/profile")
+def complexity_profile(session: DbSession, user: CurrentUser) -> dict[str, Any]:
+    """The complexity profile in force, and everything it could change (PRF-1)."""
+    _current(session)
+    return prf.describe()
+
+
+@router.put("/engine/profile", dependencies=[authz.roles("changing the complexity profile", "Admin")])
+def change_complexity_profile(
+    body: ProfileChange, session: DbSession, user: CurrentUser
+) -> dict[str, Any]:
+    """Change the profile, or with dry_run see what a change would do first (PRF-7)."""
+    from app.core.errors import Conflict
+
+    try:
+        return profile_store.save(session, user.id, body.profile, body.overrides, body.dry_run)
+    except prf.ProfileError as exc:
+        raise Conflict(str(exc), detail={"rule": "PRF-1"}) from exc
 
 
 @router.get("/engine/invariants")
-def invariant_catalogue(user: CurrentUser) -> dict[str, Any]:
-    """The live catalogue. Every entry here is evaluated on writes to its entity."""
+def invariant_catalogue(session: DbSession, user: CurrentUser) -> dict[str, Any]:
+    """The live catalogue. Every entry here is evaluated on writes to its entity,
+    except those the complexity profile marks relaxed."""
+    _current(session)
     catalogue = invariants.catalogue()
     by_entity: dict[str, list[dict[str, Any]]] = {}
     for item in catalogue:
@@ -253,7 +308,8 @@ def invariant_catalogue(user: CurrentUser) -> dict[str, Any]:
 
 
 @router.get("/engine/cascades")
-def cascade_registry(user: CurrentUser) -> dict[str, Any]:
+def cascade_registry(session: DbSession, user: CurrentUser) -> dict[str, Any]:
+    _current(session)
     return {"events": cascades.registered()}
 
 

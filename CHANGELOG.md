@@ -13,6 +13,43 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added: Low, Medium and High complexity profiles (codified-rules §25)
+
+The full model assumes a risk committee and separate security teams. A team of
+one could not run it without inventing a second person. Now an Admin picks how
+much of the engine runs under **Settings, Complexity**, without a restart.
+
+- **Three presets.** Low is for one person or two: risks, controls and
+  compliance, separation of duties off, and intake, scoring preconditions and
+  readout passing by themselves. Medium is a small team: treatment plans,
+  policies and reviews, with separation of duties. High, the default, is
+  everything, so an existing installation behaves exactly as before.
+- **Overrides** switch a single module, rule group, automatic step or optional
+  cascade on or off on top of the preset. Only names in the catalogue are
+  accepted. Rules that keep a record true (CE evidence, a Critical risk never
+  accepted, append-only history) are in no profile (PRF-1).
+- **One engine.** States and gates do not change. A relaxed check is reported as
+  "not required", never as met, and explanations drop sentences that cite only
+  relaxed rules, in the engine and on every page alike (PRF-2). An automatic
+  step is the same gate a person would fire, audited and marked automatic
+  (PRF-3). A module switched off is hidden and returns 404 `module_off`; its
+  records are kept (PRF-4).
+- **The database follows.** Separation of duties on risks, policies and threat
+  models moves from `CHECK` constraints to a trigger that reads the relaxed
+  rules from the new `engine_profile` row, raising the old constraint names when
+  in force (PRF-6). Migration `b7e2d4f19a60`.
+- **Preview before applying** (PRF-7): the records that break a rule being
+  switched back on, the modules being hidden, and the records waiting at a step
+  being made automatic. Applying moves those records on at once, and the
+  scheduled jobs do the same for conditions that come true with time.
+- `governance.yml` `engine.profile` and `engine.overrides` set the profile an
+  installation starts on. Scoring numbers are not part of a profile: they are
+  written into every stored rating, so they stay in the file, changed with a
+  restart.
+- Tests: 37 smoke and 13 configuration tests, including a solo user taking a
+  risk from Intake to Monitoring in Low and the database refusing the same
+  record once High is restored.
+
 ### Added: single sign-on through Okta, Entra ID or any OIDC provider (USR-11)
 
 A handful of `OIDC_*` settings in `.env` put a "Sign in with …" button on the

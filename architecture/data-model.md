@@ -1030,7 +1030,7 @@ Primary container for a system or feature threat model.
 | Constraint | Purpose | Invariant |
 |---|---|---|
 | `ck_threat_models_lifecycle_state` | Valid lifecycle states | |
-| `ck_threat_models_appsec_independent` | `appsec_signoff_by IS NULL OR appsec_signoff_by <> system_owner_id` | **TINV-2** |
+| `trg_threat_models_separation_of_duties` (trigger) | `appsec_signoff_by IS NULL OR appsec_signoff_by <> system_owner_id`, unless the complexity profile relaxes TINV-2.3 | **TINV-2** |
 
 > **Two signature pairs, not one.** The original single `signoff_by` column could not
 > express independent sign-off, which is the entire point of TINV-2. The system owner

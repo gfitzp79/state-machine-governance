@@ -327,6 +327,18 @@ class GovernanceConfig:
         raw = _require(self.raw, "permissions.edit")
         return {k: tuple(str(r) for r in (raw.get(k) or ())) for k in self.EDITABLE_RECORDS}
 
+    # -- complexity profile -------------------------------------------------
+
+    @property
+    def engine_profile(self) -> str:
+        """The complexity profile an installation starts on (PRF-5). After the
+        first boot it is changed on the Settings page."""
+        return str((self.raw.get("engine") or {}).get("profile", "High"))
+
+    @property
+    def engine_overrides(self) -> dict[str, Any]:
+        return dict((self.raw.get("engine") or {}).get("overrides") or {})
+
     # -- transition roles ---------------------------------------------------
 
     @property
@@ -887,6 +899,13 @@ class GovernanceConfig:
             errors.append(
                 "policy.exceptions.extended_max_days must be at least max_days"
             )
+
+        from app.core.profile import ProfileError, resolve
+
+        try:
+            resolve(self.engine_profile, self.engine_overrides)
+        except ProfileError as exc:
+            errors.append("engine: " + str(exc))
 
         if errors:
             raise ConfigError(

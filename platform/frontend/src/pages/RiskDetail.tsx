@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { AlertTriangle, ArrowLeft, Link2, Lock, Plus, Send, Unlock, X } from 'lucide-react'
 import { api, ApiError, getStoredUser } from '../lib/api'
-import { ratingFor, useGovernance } from '../lib/config'
+import { moduleOn, ratingFor, relaxedRule, useGovernance, withoutRelaxed } from '../lib/config'
 import { editRolesHint } from '../lib/permissions'
 import { PageHeader } from '../components/Layout'
 import { PersonSelect } from '../components/people'
@@ -43,7 +43,7 @@ const PRECONDITION_HELP: Record<string, string> = {
   tier_assigned:
     'A NIST RMF tier is set and the rationale below records why that tier is the right scope for the impact assessment.',
   stakeholders_identified:
-    'Risk Owner, Risk Stakeholder and Risk Analyst are all named below, and the owner and stakeholder are different people (SEP-1).',
+    'Risk Owner, Risk Stakeholder and Risk Analyst are all named below. The owner and the stakeholder are different people (SEP-1).',
   control_effectiveness_assessed:
     'A linked control is Operating and carries a rating above CE-Unvalidated with an evidence reference. A control the scoring engine would exclude is not an assessment.',
 }
@@ -70,6 +70,9 @@ export default function RiskDetail() {
   const [assets, setAssets] = useState<any[]>([])
   const [controls, setControls] = useState<any[]>([])
   const [treatments, setTreatments] = useState<any[]>([])
+  // Treatment plans can be switched off by the complexity profile (PRF-4).
+  const config = useGovernance()
+  const treatmentsOn = moduleOn(config, 'treatment')
   const [modal, setModal] = useState<string | null>(null)
   const { push } = useToast()
 
@@ -80,8 +83,11 @@ export default function RiskDetail() {
     api.get<any[]>('/users').then(setUsers).catch(() => undefined)
     api.get<any[]>('/assets').then(setAssets).catch(() => undefined)
     api.get<any[]>('/controls').then(setControls).catch(() => undefined)
-    api.get<any[]>('/treatments').then(setTreatments).catch(() => undefined)
   }, [load])
+
+  useEffect(() => {
+    if (treatmentsOn) api.get<any[]>('/treatments').then(setTreatments).catch(() => undefined)
+  }, [treatmentsOn])
 
   const fail = (err: unknown, title: string) => {
     if (err instanceof ApiError) {
@@ -251,7 +257,9 @@ export default function RiskDetail() {
             >
               <ConditionList
                 conditions={risk.preconditions}
-                descriptions={PRECONDITION_HELP}
+                descriptions={Object.fromEntries(
+                  Object.entries(PRECONDITION_HELP).map(([k, v]) => [k, withoutRelaxed(v, config)]),
+                )}
                 disabled={risk.phase > 2}
                 derived={risk.derived_preconditions ?? []}
                 onToggle={(key, value) => {
@@ -292,7 +300,7 @@ export default function RiskDetail() {
                   [
                     'risk_stakeholder_id',
                     'Risk Stakeholder',
-                    'Senior oversight. Must differ from the Risk Owner (SEP-1).',
+                    withoutRelaxed('Senior oversight. Must differ from the Risk Owner (SEP-1).', config),
                     'Risk_Stakeholder',
                   ],
                   [
@@ -321,7 +329,7 @@ export default function RiskDetail() {
 
       {tab === 'scoring' && (
         <>
-        {risk.lifecycle_state === 'Evidence_Residual' && !risk.residual_gate?.governance_approved && (
+        {risk.lifecycle_state === 'Evidence_Residual' && !risk.residual_gate?.governance_approved && !relaxedRule(config, 'RESIDUAL.4') && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-surface-sunken px-4 py-3 text-sm">
             <span className="text-ink-muted">
               Governance approval of the residual (RESIDUAL.4) is recorded by the Risk Owner or the
@@ -499,7 +507,11 @@ export default function RiskDetail() {
 
           <Card
             title="Readout"
-            subtitle="Mandatory at Moderate and above; cannot be bypassed (RINV-6)."
+            subtitle={
+              relaxedRule(config, 'RINV-6')
+                ? 'Not required in this complexity profile: the risk passes to residual scoring without a forum (RINV-6 off).'
+                : 'Mandatory at Moderate and above; cannot be bypassed (RINV-6).'
+            }
           >
             <div className="space-y-3">
               <label className="flex items-start gap-3 rounded-md border bg-surface-sunken px-3 py-2.5">
@@ -599,6 +611,7 @@ export default function RiskDetail() {
             )}
           </Card>
 
+          {treatmentsOn && (
           <Card
             title="Linked treatments"
             subtitle="RINV-12: every treatment needs GRC Engineer validation and an owner commitment before readout."
@@ -658,6 +671,7 @@ export default function RiskDetail() {
               </ul>
             )}
           </Card>
+          )}
         </fieldset>
       )}
 

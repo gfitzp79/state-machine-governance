@@ -20,7 +20,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, clearSession, getStoredUser, getToken, setSession, type User } from '../lib/api'
-import { clearConfigCache, orgInitials, useConfig } from '../lib/config'
+import { clearConfigCache, moduleOn, orgInitials, useConfig, useGovernance } from '../lib/config'
 import { cx, initials } from '../lib/format'
 import { Badge } from './ui'
 
@@ -28,10 +28,10 @@ const NAV = [
   { to: '/', label: 'Dashboard', icon: Gauge, end: true },
   { to: '/risks', label: 'Risks', icon: ShieldAlert },
   { to: '/controls', label: 'Controls', icon: Boxes },
-  { to: '/policies', label: 'Policies', icon: FileText },
-  { to: '/treatments', label: 'Treatments', icon: Wrench },
-  { to: '/threat-models', label: 'Threat models', icon: Target },
-  { to: '/compliance', label: 'Compliance', icon: BookLock },
+  { to: '/policies', label: 'Policies', icon: FileText, module: 'policy' },
+  { to: '/treatments', label: 'Treatments', icon: Wrench, module: 'treatment' },
+  { to: '/threat-models', label: 'Threat models', icon: Target, module: 'threat' },
+  { to: '/compliance', label: 'Compliance', icon: BookLock, module: 'compliance' },
   { to: '/engine', label: 'Engine', icon: Cpu },
   { to: '/audit', label: 'Audit trail', icon: ScrollText },
   { to: '/users', label: 'Users and roles', icon: Users, managers: true },
@@ -61,6 +61,7 @@ export default function Layout() {
   const navigate = useNavigate()
   const user = getStoredUser()
   const config = useConfig()
+  const governance = useGovernance()
   const { dark, toggle } = useTheme()
   const [navOpen, setNavOpen] = useState(false)
   const [unread, setUnread] = useState(0)
@@ -138,7 +139,9 @@ export default function Layout() {
 
         <nav className="flex-1 space-y-0.5 overflow-y-auto p-3">
           {NAV.filter(
-            (item) => !item.managers || (user?.roles ?? []).some((r) => MANAGER_ROLES.includes(r)),
+            (item) =>
+              (!item.managers || (user?.roles ?? []).some((r) => MANAGER_ROLES.includes(r))) &&
+              (!item.module || moduleOn(governance, item.module)),
           ).map(({ to, label: text, icon: Icon, end }) => (
             <NavLink
               key={to}

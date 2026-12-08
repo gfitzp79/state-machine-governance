@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
+from app.core import profile
 from app.core.errors import Conflict, Forbidden, NotFound
 from app.core.model_base import utcnow
 from app.core.service import LifecycleService
@@ -150,7 +151,11 @@ class TreatmentService(LifecycleService[Treatment]):
             return
         from app.modules.risk.models import Risk, RiskTreatmentLink
 
-        if treatment.grc_eng_validated and treatment.grc_eng_validated_by == new_owner_id:
+        if (
+            treatment.grc_eng_validated
+            and treatment.grc_eng_validated_by == new_owner_id
+            and not profile.relaxed("SEP-5")
+        ):
             raise Conflict(
                 "SEP-5: the GRC Engineer who validated feasibility cannot be the "
                 "treatment owner. Name a different owner.",
@@ -162,7 +167,7 @@ class TreatmentService(LifecycleService[Treatment]):
             .filter(RiskTreatmentLink.treatment_id == treatment.id)
             .all()
         ]
-        if not risk_ids:
+        if not risk_ids or profile.relaxed("SEP-2"):
             return
         for risk in self.session.query(Risk).filter(Risk.id.in_(risk_ids)).all():
             if risk.risk_owner_id == new_owner_id:
@@ -183,7 +188,7 @@ class TreatmentService(LifecycleService[Treatment]):
             raise Conflict(
                 "RINV-12: feasibility validation must be performed by a GRC Engineer"
             )
-        if self.actor_id == treatment.treatment_owner_id:
+        if self.actor_id == treatment.treatment_owner_id and not profile.relaxed("SEP-5"):
             raise Conflict(
                 "SEP-5: the GRC Engineer validating feasibility cannot be the treatment owner"
             )
@@ -323,13 +328,13 @@ class TreatmentService(LifecycleService[Treatment]):
             )
         # Refused here, not only at the decision, so a request is never parked
         # with someone who can never decide it.
-        if approver.id == self.actor_id:
+        if approver.id == self.actor_id and not profile.relaxed("SEP-4"):
             raise Conflict(
                 "SEP-4: the requester cannot approve their own request. Assign it to "
                 "someone else.",
                 detail={"rule": "SEP-4"},
             )
-        if approver.id == treatment.treatment_owner_id:
+        if approver.id == treatment.treatment_owner_id and not profile.relaxed("SEP-2"):
             raise Conflict(
                 "SEP-2: the treatment owner cannot decide approvals on their own "
                 "treatment. Assign it to someone else.",
@@ -391,10 +396,14 @@ class TreatmentService(LifecycleService[Treatment]):
                 "This request was already decided (" + approval.decision + "). "
                 "Raise a new request rather than changing a recorded decision."
             )
-        if approval.requested_by == self.actor_id:
+        if approval.requested_by == self.actor_id and not profile.relaxed("SEP-4"):
             raise Conflict("SEP-4: the requester cannot approve their own request")
         owner = self.session.get(Treatment, approval.treatment_id)
-        if owner is not None and owner.treatment_owner_id == self.actor_id:
+        if (
+            owner is not None
+            and owner.treatment_owner_id == self.actor_id
+            and not profile.relaxed("SEP-2")
+        ):
             raise Conflict(
                 "SEP-2: the treatment owner cannot decide approvals on their own treatment"
             )
