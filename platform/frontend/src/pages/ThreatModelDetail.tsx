@@ -15,6 +15,7 @@ import {
 import { api, ApiError, getStoredUser } from '../lib/api'
 import { ReadOnlyNote } from '../lib/permissions'
 import { PageHeader } from '../components/Layout'
+import { relaxedRule, useGovernance } from '../lib/config'
 import { PersonSelect } from '../components/people'
 import { Badge, Card, Empty, Field, Modal, PageLoader, Tabs, useToast } from '../components/ui'
 import { GatePanel, InvariantList } from '../components/governance'
@@ -29,6 +30,7 @@ import { cx, formatDate, formatDateTime, label } from '../lib/format'
 export default function ThreatModelDetail() {
   const { id = '' } = useParams()
   const me = getStoredUser()
+  const config = useGovernance()
   const [tm, setTm] = useState<any>(null)
   const [ref, setRef] = useState<any>(null)
   const [deployments, setDeployments] = useState<any[]>([])
@@ -312,7 +314,9 @@ export default function ThreatModelDetail() {
         <div className="grid gap-4 lg:grid-cols-2">
           <Card
             title="Available transitions"
-            subtitle="Review to Active is where the decomposition rules land: every sensitive component zoned (TINV-9) and analysed (TINV-11), every resolution reasoned (TINV-10), two independent signatures (TINV-2)."
+            subtitle={`Review to Active is where the decomposition rules land: every sensitive component zoned (TINV-9) and analysed (TINV-11), every resolution reasoned (TINV-10), two ${
+              relaxedRule(config, 'TINV-2.3') ? '' : 'independent '
+            }signatures (TINV-2).`}
           >
             <GatePanel
               gates={tm.gates}

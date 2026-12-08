@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import date
 
+from app.core import profile
 from app.core import ownership
 from app.engine import BOTH, SERVICE, Invariant, invariants
 from app.engine.scoring import ACCEPTANCE_RULES, ScoringEngine
@@ -140,7 +141,11 @@ def _sep1(risk: Risk, _ctx) -> bool:
 
 # RINV-12 -----------------------------------------------------------------
 def _treatments_validated_before_readout(risk: Risk, _ctx) -> bool:
-    if risk.phase_number < 5 or risk.treatment_strategy != "Mitigate":
+    if (
+        risk.phase_number < 5
+        or risk.treatment_strategy != "Mitigate"
+        or not profile.module_on("treatment")
+    ):
         return True
     links = risk.treatment_links
     if not links:

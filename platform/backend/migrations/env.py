@@ -24,6 +24,7 @@ from app.core.config import settings
 from app.core.db import Base
 
 # Importing for the side effect of registering each model on Base.metadata.
+from app.core import profile_store as _profile  # noqa: F401
 from app.modules.compliance import models as _compliance  # noqa: F401
 from app.modules.control import models as _control  # noqa: F401
 from app.modules.identity import models as _identity  # noqa: F401

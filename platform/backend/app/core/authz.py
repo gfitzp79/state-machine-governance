@@ -160,8 +160,11 @@ def register(app: Any, routers: Iterable[Any], prefix: str = "") -> None:
     walk ever misses routes again, the second check fails rather than passes.
     """
     _REGISTERED.clear()
-    for router in routers:
-        app.include_router(router, prefix=prefix)
+    for item in routers:
+        # A router, or (router, dependencies) for one served only under a
+        # condition, such as its module being switched on (PRF-4).
+        router, extra = item if isinstance(item, tuple) else (item, [])
+        app.include_router(router, prefix=prefix, dependencies=list(extra))
         for route in router.routes:
             if not isinstance(route, APIRoute):
                 continue

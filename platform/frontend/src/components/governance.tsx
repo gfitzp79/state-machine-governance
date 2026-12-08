@@ -21,6 +21,8 @@ export interface CheckResult {
   detail: string
   /** Set on a failed check the request itself can satisfy, such as a reason. */
   satisfiable_by?: string
+  /** Passed because the complexity profile switches the rule off (PRF-2). */
+  relaxed?: boolean
 }
 
 export interface GateOption {
@@ -36,6 +38,8 @@ export interface GateOption {
   roles: string[]
   role_permitted: boolean
   description: string
+  /** The platform takes this step by itself once its conditions hold (PRF-3). */
+  automatic?: boolean
 }
 
 /**
@@ -139,6 +143,13 @@ export function GatePanel({
                   <p className="text-xs leading-relaxed text-ink-muted">{gate.description}</p>
                 )}
 
+                {gate.automatic && (
+                  <p className="rounded-md border border-sky-300 bg-sky-50 px-3 py-2 text-xs text-sky-800 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-200">
+                    Automatic in this installation's complexity profile: the platform takes this
+                    step as soon as the conditions below hold.
+                  </p>
+                )}
+
                 {blockedByRole && (
                   <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-300">
                     This transition requires one of:{' '}
@@ -157,24 +168,29 @@ export function GatePanel({
                         <span
                           className={cx(
                             'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full',
-                            check.passed
-                              ? 'bg-emerald-500 text-white'
-                              : 'bg-rose-500 text-white',
+                            check.relaxed
+                              ? 'border border-dashed border-ink-faint text-ink-faint'
+                              : check.passed
+                                ? 'bg-emerald-500 text-white'
+                                : 'bg-rose-500 text-white',
                           )}
                         >
-                          {check.passed ? (
+                          {check.relaxed ? null : check.passed ? (
                             <Check className="h-2.5 w-2.5" strokeWidth={3} />
                           ) : (
                             <X className="h-2.5 w-2.5" strokeWidth={3} />
                           )}
                         </span>
                         <div className="min-w-0 flex-1">
-                          <p className="text-sm text-ink">
+                          <p className={cx('text-sm', check.relaxed ? 'text-ink-faint line-through' : 'text-ink')}>
                             {check.name}{' '}
                             <span className="mono ml-1 rounded bg-surface px-1.5 py-0.5 text-ink-faint">
                               {check.id}
                             </span>
                           </p>
+                          {check.relaxed && (
+                            <p className="mt-0.5 text-xs text-ink-muted">{check.detail}</p>
+                          )}
                           {!check.passed && check.detail && (
                             <p className="mt-0.5 text-xs leading-relaxed text-ink-muted">
                               {check.detail}
@@ -277,6 +293,8 @@ export interface InvariantResult {
   spec_ref: string
   satisfied?: boolean
   detail?: string
+  /** Switched off by the complexity profile: not evaluated (PRF-2). */
+  relaxed?: boolean
 }
 
 export function InvariantList({ invariants }: { invariants: InvariantResult[] }) {
@@ -296,10 +314,14 @@ export function InvariantList({ invariants }: { invariants: InvariantResult[] })
             <span
               className={cx(
                 'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full',
-                inv.satisfied === false ? 'bg-rose-500 text-white' : 'bg-emerald-500 text-white',
+                inv.relaxed
+                  ? 'border border-dashed border-ink-faint text-ink-faint'
+                  : inv.satisfied === false
+                    ? 'bg-rose-500 text-white'
+                    : 'bg-emerald-500 text-white',
               )}
             >
-              {inv.satisfied === false ? (
+              {inv.relaxed ? null : inv.satisfied === false ? (
                 <X className="h-2.5 w-2.5" strokeWidth={3} />
               ) : (
                 <Check className="h-2.5 w-2.5" strokeWidth={3} />
@@ -314,8 +336,13 @@ export function InvariantList({ invariants }: { invariants: InvariantResult[] })
                   {inv.layer}
                 </span>
                 <span className="text-[11px] text-ink-faint">{inv.spec_ref}</span>
+                {inv.relaxed && (
+                  <span className="chip border-dashed text-ink-faint">Off in this profile</span>
+                )}
               </div>
-              <p className="mt-1 text-sm text-ink">{inv.rule}</p>
+              <p className={cx('mt-1 text-sm', inv.relaxed ? 'text-ink-faint line-through' : 'text-ink')}>
+                {inv.rule}
+              </p>
               <p className="mt-0.5 text-xs text-ink-muted">{inv.mechanism}</p>
             </div>
           </li>
@@ -605,6 +632,12 @@ export function MachineTable({ machine }: { machine: any }) {
     <Card
       title={label(machine.entity)}
       subtitle={`${machine.states.length} states · ${machine.transitions.length} transitions · driven by ${machine.state_field}`}
+      action={
+        machine.module_on === false ? (
+          <span className="chip border-dashed text-ink-faint">Module off in this profile</span>
+        ) : undefined
+      }
+      className={machine.module_on === false ? 'opacity-60' : undefined}
       bodyClassName="p-0"
     >
       <div className="flex flex-wrap gap-1.5 border-b px-5 py-3">
@@ -622,18 +655,26 @@ export function MachineTable({ machine }: { machine: any }) {
                 <Badge value={t.target} />
               </div>
             </td>
-            <td className="table-cell mono whitespace-nowrap text-ink-muted">{t.gate}</td>
+            <td className="table-cell mono whitespace-nowrap text-ink-muted">
+              {t.gate}
+              {t.automatic && (
+                <span className="chip ml-1.5 border-sky-300 bg-sky-50 font-sans text-sky-700 dark:border-sky-900 dark:bg-sky-950/50 dark:text-sky-300">
+                  Automatic
+                </span>
+              )}
+            </td>
             <td className="table-cell">
               {t.preconditions.length === 0 ? (
                 <span className="text-xs text-ink-faint">none</span>
               ) : (
                 <ul className="space-y-1">
                   {t.preconditions.map((p: any) => (
-                    <li key={p.id} className="text-xs">
+                    <li key={p.id} className={cx('text-xs', p.relaxed && 'line-through opacity-60')}>
                       <span className="mono rounded bg-surface-sunken px-1 py-0.5 text-ink">
                         {p.id}
                       </span>{' '}
                       <span className="text-ink-muted">{p.name}</span>
+                      {p.relaxed && <span className="sr-only"> (off in this profile)</span>}
                     </li>
                   ))}
                 </ul>
@@ -645,7 +686,14 @@ export function MachineTable({ machine }: { machine: any }) {
               ) : (
                 <div className="flex flex-wrap gap-1">
                   {t.cascades.map((c: string) => (
-                    <span key={c} className="mono rounded bg-surface-sunken px-1.5 py-0.5 text-ink-muted">
+                    <span
+                      key={c}
+                      className={cx(
+                        'mono rounded bg-surface-sunken px-1.5 py-0.5 text-ink-muted',
+                        (t.cascades_off ?? []).includes(c) && 'line-through opacity-60',
+                      )}
+                      title={(t.cascades_off ?? []).includes(c) ? 'Off in this profile' : undefined}
+                    >
                       {c}
                     </span>
                   ))}

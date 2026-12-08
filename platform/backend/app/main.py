@@ -20,6 +20,7 @@ from app.db_init import bootstrap
 # Importing the modules registers their invariants and cascade handlers.
 from app.modules import cascades as _cascades  # noqa: F401
 from app.modules.compliance import invariants as _compliance_invariants  # noqa: F401
+from app.core.profile_store import requires_module
 from app.modules.compliance import router as compliance_router
 from app.modules.control import invariants as _control_invariants  # noqa: F401
 from app.modules.control import router as control_router
@@ -143,12 +144,12 @@ authz.register(
         risk_router.router,
         control_router.router,
         control_router.assets_router,
-        policy_router.router,
-        policy_router.exceptions_router,
-        treatment_router.router,
-        threat_router.router,
-        compliance_router.router,
-        review_router.router,
+        (policy_router.router, [requires_module("policy")]),
+        (policy_router.exceptions_router, [requires_module("policy")]),
+        (treatment_router.router, [requires_module("treatment")]),
+        (threat_router.router, [requires_module("threat")]),
+        (compliance_router.router, [requires_module("compliance")]),
+        (review_router.router, [requires_module("review")]),
         dashboard_router.router,
     ),
     prefix="/api",

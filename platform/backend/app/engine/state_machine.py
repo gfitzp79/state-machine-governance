@@ -50,11 +50,16 @@ class CheckResult:
     # with no request, so without this the check reads as a hard block and the
     # interface never offers the field that would clear it.
     satisfiable_by: str | None = None
+    # Passed because the complexity profile switches this rule off (PRF-2),
+    # not because it was met. Reported so nobody reads one as the other.
+    relaxed: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         out = {"id": self.id, "name": self.name, "passed": self.passed, "detail": self.detail}
         if self.satisfiable_by:
             out["satisfiable_by"] = self.satisfiable_by
+        if self.relaxed:
+            out["relaxed"] = True
         return out
 
 
@@ -112,6 +117,10 @@ class Precondition:
     requires_input: str | None = None
 
     def evaluate(self, entity: Any, ctx: TransitionContext) -> CheckResult:
+        from app.core import profile
+
+        if profile.relaxed(self.id):
+            return CheckResult(self.id, self.name, True, profile.relaxed_note(self.id), relaxed=True)
         try:
             passed = bool(self.predicate(entity, ctx))
         except Exception:  # a precondition must never 500 the request
@@ -128,7 +137,7 @@ class Precondition:
             self.id,
             self.name,
             passed,
-            "" if passed else self.detail,
+            "" if passed else profile.without_relaxed(self.detail),
             None if passed else self.requires_input,
         )
 
@@ -257,9 +266,22 @@ class StateMachine:
         )
         return tuple(dict.fromkeys(direct + wildcard))
 
+    def automatic_from(self, source: str) -> Transition | None:
+        """The step the complexity profile makes automatic from `source`, if any
+        (PRF-3). Only a gate a person could fire qualifies."""
+        from app.core import profile
+
+        for t in self._edges.values():
+            if t.source == source and t.roles and profile.automatic(self.entity, t.gate):
+                return t
+        return None
+
     def describe(self) -> dict[str, Any]:
         """Machine-readable definition. Served to the UI so the client renders the
         lifecycle from the specification rather than a hard-coded copy of it."""
+        from app.core import profile
+
+        relaxed = profile.current().relaxed_rules
         return {
             "entity": self.entity,
             "state_field": self.state_field,
@@ -276,9 +298,11 @@ class StateMachine:
                     # changed, and what the specification recommends.
                     "default_roles": list(self._default_roles.get(t.gate, ())),
                     "cascades": list(t.cascades),
+                    "cascades_off": [c for c in t.cascades if not profile.cascade_on(c)],
+                    "automatic": bool(t.roles) and profile.automatic(self.entity, t.gate),
                     "description": t.description,
                     "preconditions": [
-                        {"id": p.id, "name": p.name, "detail": p.detail}
+                        {"id": p.id, "name": p.name, "detail": p.detail, "relaxed": p.id in relaxed}
                         for p in t.preconditions
                     ],
                 }
@@ -324,6 +348,7 @@ class StateMachine:
                     "roles": list(transition.roles),
                     "role_permitted": bool(transition.roles) and ctx.has_role(*transition.roles),
                     "system_only": not transition.roles,
+                    "automatic": self.automatic_from(source) is transition,
                     "description": transition.description,
                 }
             )

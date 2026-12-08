@@ -62,6 +62,27 @@ model.
 
 Full guide: [docs/CONFIGURATION.md](./docs/CONFIGURATION.md).
 
+### Low, Medium or High complexity
+
+The full model assumes a risk committee and separate security teams. Under
+**Settings, Complexity** an Admin picks how much of it runs, without a restart:
+
+| Profile | For | What runs |
+|---|---|---|
+| Low | One person or two | Risks, controls and compliance. Separation of duties off; intake, scoring preconditions and readout pass by themselves once their conditions hold |
+| Medium | A small team | Adds treatment plans, policies and effectiveness reviews, with separation of duties. No threat modelling, no formal readout |
+| High | The default | Every lifecycle, gate and cascade in the specification |
+
+Any single module, rule group, automatic step or optional cascade can be
+overridden on top of the preset, and the change can be previewed first: the
+preview lists records that would break a rule being switched back on and
+records that would move on automatically. It is one engine either way. The
+states and gates do not change, the Engine page and every gate panel show what
+the profile relaxed, and rules that keep a record true (CE evidence, a Critical
+risk never accepted, append-only history) are in no profile. Scoring numbers
+stay in `governance.yml`, because they are written into every stored rating.
+See [codified-rules §25](../specification/codified-rules.md#25-complexity-profiles).
+
 ---
 
 ## What "enforced" means here
@@ -236,9 +257,14 @@ regardless of how the row is reached: `audit_log`, `risk_phase_history`,
 
 Named `CHECK` constraints that back service-layer rules, including
 `ck_risks_acceptance_time_bound` (RINV-4), `ck_risks_critical_never_accepted`
-(RINV-5), `ck_risks_sep1_owner_not_stakeholder`, `ck_policies_no_self_approval`
-(PINV-5), `ck_control_deployments_ce_evidence_required` (CINV-1) and
+(RINV-5), `ck_control_deployments_ce_evidence_required` (CINV-1) and
 `ck_threat_scenarios_no_local_acceptance_above_low` (TINV-3).
+
+Separation of duties on risks (SEP-1), policies (PINV-5) and threat models
+(TINV-2) is a trigger rather than a `CHECK` constraint, because a complexity
+profile can relax it: `grc_separation_of_duties()` reads the relaxed rules from
+the `engine_profile` row and refuses the write with the old constraint name
+when the rule is in force.
 
 ### The time-based invariants
 
@@ -268,8 +294,8 @@ The smoke test walks every claim above against a live API, including the full
 cascade and direct-SQL attempts to bypass the service layer.
 
 ```bash
-docker compose exec api python config_test.py     # 64 tests: the configuration layer
-docker compose exec api python smoke_test.py      # 365 tests: the enforcement layer
+docker compose exec api python config_test.py     # 77 tests: the configuration layer
+docker compose exec api python smoke_test.py      # 402 tests: the enforcement layer
 ```
 
 `config_test.py` proves both halves of configurability: that invalid governance

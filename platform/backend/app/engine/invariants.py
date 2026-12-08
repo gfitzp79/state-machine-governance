@@ -45,6 +45,10 @@ class Invariant:
     holds: Callable[[Any, Any], bool]
 
     def check(self, entity: Any, ctx: Any) -> None:
+        from app.core import profile
+
+        if profile.relaxed(self.id):
+            return
         try:
             ok = bool(self.holds(entity, ctx))
         except InvariantViolation:
@@ -69,7 +73,10 @@ class Invariant:
             )
 
     def as_dict(self) -> dict[str, Any]:
+        from app.core import profile
+
         return {
+            "relaxed": profile.relaxed(self.id),
             "id": self.id,
             "entity": self.entity,
             "rule": self.rule,
@@ -118,7 +125,13 @@ class InvariantRegistry:
     def evaluate_all(self, entity_name: str, entity: Any, ctx: Any) -> list[dict[str, Any]]:
         """Non-raising evaluation, for the per-record compliance panel in the UI."""
         results: list[dict[str, Any]] = []
+        from app.core import profile
+
         for inv in self._by_entity.get(entity_name, ()):
+            if profile.relaxed(inv.id):
+                results.append({**inv.as_dict(), "satisfied": True,
+                                "detail": profile.relaxed_note(inv.id)})
+                continue
             try:
                 ok = bool(inv.holds(entity, ctx))
                 detail = ""

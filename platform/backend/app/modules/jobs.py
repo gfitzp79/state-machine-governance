@@ -478,6 +478,12 @@ def _escalate_reviews(session: Session, actor_id: str | None) -> list[str]:
     return escalate_overdue_reviews(session, actor_id)
 
 
+def _sweep_automatic_steps(session: Session, actor_id: str | None) -> list[str]:
+    from app.core.service import sweep_automatic_steps
+
+    return sweep_automatic_steps(session, actor_id)
+
+
 # In order. Expiry runs before the SLA refresh, which reads what it sets.
 JOBS: tuple[tuple[str, Any], ...] = (
     ("ce_expired", expire_control_effectiveness),
@@ -489,6 +495,7 @@ JOBS: tuple[tuple[str, Any], ...] = (
     ("realignment_overdue", track_policy_realignment),
     ("sla_breached", refresh_risk_sla),
     ("control_reviews_escalated", _escalate_reviews),
+    ("automatic_steps", _sweep_automatic_steps),
 )
 
 # One run at a time, across every process that might start one: the scheduler,

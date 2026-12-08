@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 
+from app.core import profile
 from app.core import ownership
 from app.engine import BOTH, SCHEMA, SERVICE, Invariant, invariants
 from app.modules.policy.models import Policy, PolicyException
@@ -25,7 +26,7 @@ def _exception_time_bound(exc: PolicyException, _ctx) -> bool:
 def _no_self_approval(policy: Policy, ctx) -> bool:
     if not policy.approved_by:
         return True
-    if policy.approved_by == policy.policy_owner_id:
+    if policy.approved_by == policy.policy_owner_id and not profile.relaxed("PINV-5.2"):
         return False
     from app.modules.identity.models import ROLE_LEVELS, User
 

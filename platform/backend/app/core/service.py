@@ -19,10 +19,33 @@ from typing import Any, Generic, Sequence, TypeVar
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from app.core.errors import Conflict, Forbidden, NotFound
+import logging
+
+from sqlalchemy import event
+from sqlalchemy.exc import IntegrityError
+
+from app.core.db import SessionLocal
+from app.core.errors import Conflict, DomainError, Forbidden, NotFound
 from app.engine import AuditTrail, StateMachine, TransitionContext, cascades, invariants
 
+logger = logging.getLogger("grc.service")
+
 T = TypeVar("T")
+
+# Bounds a chain of automatic steps. The longest the profiles allow is three;
+# this only stops a misconfiguration from looping.
+MAX_AUTOMATIC_STEPS = 8
+
+
+def entity_model(entity_name: str) -> type | None:
+    """The model behind a lifecycle entity name, from the services that own them."""
+    stack = list(LifecycleService.__subclasses__())
+    while stack:
+        cls = stack.pop()
+        stack.extend(cls.__subclasses__())
+        if getattr(cls, "entity_name", None) == entity_name and getattr(cls, "model", None):
+            return cls.model
+    return None
 
 
 class LifecycleService(Generic[T]):
@@ -52,6 +75,10 @@ class LifecycleService(Generic[T]):
         self.session = session
         self.actor_id = actor_id
         self.actor_roles = tuple(actor_roles)
+        # Who is acting in this transaction, for the automatic steps taken
+        # when it commits (PRF-3).
+        if actor_id is not None:
+            session.info["actor"] = (actor_id, self.actor_roles)
 
     # -- context ----------------------------------------------------------
 
@@ -241,6 +268,7 @@ class LifecycleService(Generic[T]):
             gate_result=result,
             cascade_effects=effects,
         )
+        automatic = self.advance(entity)
         self.session.commit()
         return {
             "entity_id": entity.id,
@@ -249,7 +277,63 @@ class LifecycleService(Generic[T]):
             "gate": result.gate,
             "checks": [c.as_dict() for c in result.checks],
             "cascades": effects,
+            "automatic": automatic,
         }
+
+    def advance(self, entity: Any) -> list[dict[str, Any]]:
+        """Take every step the complexity profile makes automatic (PRF-3).
+
+        From the record's current state, a gate the profile marks automatic is
+        fired by the platform as soon as its conditions hold, then the same is
+        tried from the state it lands in. It is the same gate a person would
+        fire, with the same preconditions, invariants, cascades and audit: only
+        the role check is waived, as for any transition the platform makes.
+        A gate whose conditions do not hold yet is left for the next change.
+        Does not commit; it runs inside the caller's transaction.
+        """
+        machine = getattr(self, "machine", None)
+        if machine is None:
+            return []
+        if machine.entity != self.entity_name:
+            return []
+        taken: list[dict[str, Any]] = []
+        for _ in range(MAX_AUTOMATIC_STEPS):
+            step = machine.automatic_from(machine.current_state(entity))
+            if step is None:
+                break
+            ctx = self.context()
+            if not machine.evaluate(entity, step.target, ctx).passed:
+                break
+            # A step that turns out to break a rule is not taken, and must not
+            # take the person's own change down with it.
+            savepoint = self.session.begin_nested()
+            try:
+                result, transition = machine.fire(entity, step.target, ctx, system=True)
+                self.on_transition(entity, result, transition, {})
+                self.session.flush()
+                self.enforce(entity)
+                effects = cascades.emit_all(
+                    transition.cascades, self.session, self.entity_name, entity.id, self.actor_id
+                )
+                self.session.flush()
+                AuditTrail.record_transition(
+                    self.session,
+                    actor_id=self.actor_id,
+                    entity_type=self.entity_name,
+                    entity_id=entity.id,
+                    gate_result=result,
+                    cascade_effects=effects,
+                    automatic=True,
+                )
+                savepoint.commit()
+            except (DomainError, IntegrityError) as exc:
+                savepoint.rollback()
+                logger.info("automatic step %s on %s %s not taken: %s",
+                            step.gate, self.entity_name, entity.id, exc)
+                break
+            taken.append({"from": result.source, "to": result.target, "gate": result.gate,
+                          "cascades": effects})
+        return taken
 
     def on_transition(self, entity: Any, result: Any, transition: Any, payload: dict) -> None:
         """Hook for module-specific side effects that belong to the transition
@@ -335,3 +419,108 @@ class LifecycleService(Generic[T]):
     def require_role(self, *roles: str) -> None:
         if not any(r in self.actor_roles for r in roles):
             raise Conflict("this action requires one of: " + ", ".join(roles))
+
+
+def service_for(model: type) -> type[LifecycleService] | None:
+    stack = list(LifecycleService.__subclasses__())
+    while stack:
+        cls = stack.pop()
+        stack.extend(cls.__subclasses__())
+        machine = getattr(cls, "machine", None)
+        if getattr(cls, "model", None) is model and machine is not None                 and machine.entity == cls.entity_name:
+            return cls
+    return None
+
+
+@event.listens_for(SessionLocal, "before_commit")
+def _take_automatic_steps(session) -> None:
+    """PRF-3, wherever the change came from.
+
+    A record can become ready to move on through any write: an edit, a linked
+    control reaching Operating, a cascade from another record. Rather than
+    every route remembering to ask, every record this transaction holds is
+    offered its automatic step as the transaction commits.
+    """
+    from app.core import profile
+
+    if not profile.current().automatic or session.info.get("advancing"):
+        return
+    actor_id, roles = session.info.get("actor") or (None, ())
+    session.info["advancing"] = True
+    try:
+        for obj in list(session.identity_map.values()):
+            cls = service_for(type(obj))
+            if cls is None or cls.machine.automatic_from(cls.machine.current_state(obj)) is None:
+                continue
+            cls(session, actor_id, roles).advance(obj)
+        session.flush()
+    finally:
+        session.info["advancing"] = False
+
+
+def _automatic_services(effective: Any = None) -> list[tuple[type[LifecycleService], set[str]]]:
+    """Every service with an automatic step on, and the states it leaves from."""
+    from app.core import profile
+
+    steps = (effective or profile.current()).automatic
+    out = []
+    seen: set[type] = set()
+    stack = list(LifecycleService.__subclasses__())
+    while stack:
+        cls = stack.pop()
+        stack.extend(cls.__subclasses__())
+        machine = getattr(cls, "machine", None)
+        model = getattr(cls, "model", None)
+        if machine is None or model is None or model in seen or machine.entity != cls.entity_name:
+            continue
+        sources = {
+            t.source for t in machine._edges.values()
+            if t.roles and t.source != "*" and f"{machine.entity}.{t.gate}" in steps
+        }
+        if sources:
+            seen.add(model)
+            out.append((cls, sources))
+    return out
+
+
+def waiting_at_automatic_steps(session: Session, effective: Any = None) -> list[dict[str, Any]]:
+    """Records sitting in a state an automatic step leaves from (PRF-3, PRF-7).
+
+    `effective` is the profile to read the steps from: the impact preview
+    passes the one being proposed. Each is offered its step when the profile is
+    applied, and moves on if that step's conditions hold.
+    """
+    out = []
+    for cls, sources in _automatic_services(effective):
+        field = getattr(cls.model, cls.machine.state_field)
+        count = session.execute(
+            select(func.count()).select_from(cls.model).where(field.in_(sources))
+        ).scalar_one()
+        if count:
+            out.append({"entity": cls.entity_name, "states": sorted(sources), "count": count})
+    return out
+
+
+def sweep_automatic_steps(session: Session, actor_id: str | None = None) -> list[str]:
+    """Offer every waiting record its automatic step (PRF-3).
+
+    The commit hook covers a record somebody writes to. This covers the rest: a
+    record already waiting when the profile made its step automatic, and one
+    whose condition came true with time rather than a write (a policy's
+    effective date). Runs when the profile changes and with the scheduled jobs.
+    Does not commit.
+    """
+    moved: list[str] = []
+    session.info["advancing"] = True
+    try:
+        for cls, sources in _automatic_services():
+            field = getattr(cls.model, cls.machine.state_field)
+            records = session.execute(select(cls.model).where(field.in_(sources))).scalars().all()
+            service = cls(session, actor_id, ())
+            for record in records:
+                if service.advance(record):
+                    moved.append(str(getattr(record, cls.reference_field, None) or record.id))
+        session.flush()
+    finally:
+        session.info["advancing"] = False
+    return moved

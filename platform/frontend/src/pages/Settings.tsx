@@ -15,10 +15,13 @@ import { api } from '../lib/api'
 import { PageHeader } from '../components/Layout'
 import { Card, PageLoader, Tabs } from '../components/ui'
 import { label } from '../lib/format'
+import { ComplexityPanel } from '../components/complexity'
 
 // Sections in the order a governance reader would look for them. Anything the
 // API serves that is not listed here still appears, under "Other".
 const SECTIONS: { id: string; title: string; keys: string[]; note?: string }[] = [
+  // Rendered by ComplexityPanel, from /engine/profile, and changed here.
+  { id: 'complexity', title: 'Complexity', keys: ['engine'] },
   {
     id: 'appetite',
     title: 'Appetite and scoring',
@@ -118,7 +121,7 @@ function Value({ value, depth = 0 }: { value: unknown; depth?: number }): ReactN
 export default function Settings() {
   const [config, setConfig] = useState<Record<string, unknown> | null>(null)
   const [roles, setRoles] = useState<any>(null)
-  const [tab, setTab] = useState('appetite')
+  const [tab, setTab] = useState('complexity')
 
   useEffect(() => {
     api.get<Record<string, unknown>>('/config/governance').then(setConfig).catch(() => undefined)
@@ -142,15 +145,21 @@ export default function Settings() {
     <>
       <PageHeader
         title="Settings"
-        description="Your operating model, exactly as the running platform loaded it from config/governance.yml. Read-only here: these values change how the rules behave for every record, so a change is a reviewed edit to that file followed by a restart, not a form."
+        description="Your operating model, exactly as the running platform loaded it. The complexity profile is chosen here by an Admin. Everything else comes from config/governance.yml and is read-only here: those values change how the rules behave for every record, so a change is a reviewed edit to that file followed by a restart, not a form."
       />
-      <div className="mb-4 rounded-lg border bg-surface-sunken px-4 py-3 text-sm text-ink-muted">
+      <Tabs tabs={sections.map((s) => ({ id: s.id, label: s.title }))} active={current.id} onChange={setTab} />
+      {current.id === 'complexity' ? (
+        <div className="mt-4">
+          <ComplexityPanel />
+        </div>
+      ) : (
+      <>
+      <div className="my-4 rounded-lg border bg-surface-sunken px-4 py-3 text-sm text-ink-muted">
         To change a value, edit <span className="mono">platform/config/governance.yml</span> and run{' '}
         <span className="mono">docker compose restart api</span>. The file is validated at start-up, and the
         API refuses to start on a value it cannot enforce. See the configuration guide in{' '}
         <span className="mono">platform/docs/CONFIGURATION.md</span>.
       </div>
-      <Tabs tabs={sections.map((s) => ({ id: s.id, label: s.title }))} active={current.id} onChange={setTab} />
       <div className="mt-4 space-y-4">
         {current.note && <p className="text-sm text-ink-muted">{current.note}</p>}
         {current.keys
@@ -161,6 +170,8 @@ export default function Settings() {
             </Card>
           ))}
       </div>
+      </>
+      )}
     </>
   )
 }

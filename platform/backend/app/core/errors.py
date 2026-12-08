@@ -74,3 +74,11 @@ class NotAuthenticated(Forbidden):
 class Conflict(DomainError):
     status_code = 409
     code = "conflict"
+
+
+class ModuleOff(DomainError):
+    """The module this route belongs to is switched off by the complexity
+    profile (PRF-4). Its records are kept; its screens and API are not served."""
+
+    status_code = 404
+    code = "module_off"

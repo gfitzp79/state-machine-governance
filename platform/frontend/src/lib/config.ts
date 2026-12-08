@@ -25,6 +25,8 @@ export interface Branding {
 }
 
 export interface GovernanceConfig extends Branding {
+  /** The complexity profile in force, and the modules it switches on (PRF-4). */
+  engine?: { profile: string; modules: string[]; relaxed_rules?: string[] }
   ratings: string[]
   rating_bands: { rating: string; min: number; max: number; appetite: string }[]
   acceptance_rules: Record<
@@ -150,6 +152,34 @@ export function useGovernance(): GovernanceConfig | null {
     }
   }, [])
   return config
+}
+
+/** Whether a module is switched on. Unknown (still loading) counts as on, so
+ *  nothing flickers out of view while the configuration arrives. */
+export function moduleOn(config: GovernanceConfig | null, key: string): boolean {
+  const modules = config?.engine?.modules
+  return !modules || modules.includes(key)
+}
+
+/** Whether a rule is switched off in the profile in force (PRF-2). */
+export function relaxedRule(config: GovernanceConfig | null, id: string): boolean {
+  return !!config?.engine?.relaxed_rules?.includes(id)
+}
+
+/** `text` without the sentences that cite only rules the profile has switched
+ *  off. The same filter the engine applies to a failing check's explanation
+ *  (profile.without_relaxed), so a page never words as required what the
+ *  engine no longer asks for. */
+export function withoutRelaxed(text: string, config: GovernanceConfig | null): string {
+  const relaxed = config?.engine?.relaxed_rules
+  if (!relaxed?.length || !text) return text
+  return text
+    .split(/(?<=\.)\s+/)
+    .filter((sentence) => {
+      const cited = [...sentence.matchAll(/\(([A-Z][A-Z0-9.\-]*\d)\)/g)].map((m) => m[1])
+      return !(cited.length && cited.every((c) => relaxed.includes(c)))
+    })
+    .join(' ')
 }
 
 /** Clears cached configuration. Called on sign-out so a different deployment,

@@ -23,6 +23,32 @@
 #
 # ---------------------------------------------------------------------------
 
+# How much of the engine runs (codified-rules §25). One engine, three presets:
+#
+#   Low     one person or two: risks, controls and compliance; separation of
+#           duties off; intake, scoring preconditions and readout pass by
+#           themselves once their conditions hold
+#   Medium  a small team: treatment plans, policies and reviews, with
+#           separation of duties; no threat modelling, no formal readout
+#   High    everything in the specification (the default)
+#
+# This sets the profile an installation STARTS on. After the first boot an
+# Admin changes it under Settings, Complexity, without a restart, and a restart
+# does not put it back. The scoring numbers in this file are not part of a
+# profile: they are written into every stored rating, so they change only here.
+#
+# overrides switch single items on or off on top of the preset, by section:
+#   overrides:
+#     modules:   {threat: true}              # Low, plus threat modelling
+#     switches:  {formal_readout: true}      # keep the readout in Low
+#     automatic: {"risk.GATE_READOUT_COMPLETE": false}
+#     cascades:  {"risk.admitted": true}
+# Only names in the catalogue are accepted; rules that keep records true (CE
+# evidence, Critical never accepted, append-only history) are not in it.
+engine:
+  profile: High
+  overrides: {}
+
 organisation:
   # Shown in the UI header and on the sign-in page.
   name: Example Corporation
