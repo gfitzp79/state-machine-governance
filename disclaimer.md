@@ -31,7 +31,7 @@ ownership, telemetry, versioning, incident response, and defined decommissioning
 criteria. Speed of deployment does not reduce that obligation.
 
 The software was developed independently, outside and unrelated to any
-employment, using only public-domain frameworks and standards. It contains no
+employment, using only publicly available frameworks and standards. It contains no
 proprietary intellectual property, internal tooling, control libraries, or
 operating-model detail belonging to any organisation.
 
@@ -45,4 +45,4 @@ References to regulatory frameworks (DORA, NIST SP 800-207, OWASP, Central Bank 
 
 ## Contact
 
-For questions about this work, reach out via LinkedIn (link to follow).
+For questions about this work, open an issue or a discussion on the GitHub repository.
