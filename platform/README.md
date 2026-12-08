@@ -146,6 +146,8 @@ platform/
 │       │   └── audit.py           immutable trail + notifications
 │       ├── core/
 │       │   ├── governance.py      loads and validates config/governance.yml
+│       │   ├── authz.py           every write route declares who may call it
+│       │   ├── profile.py         the Low, Medium and High complexity profiles
 │       │   └── service.py         the single write path every module shares
 │       ├── modules/            one package per domain
 │       │   ├── risk/           models · machine · invariants · service · router
@@ -154,6 +156,9 @@ platform/
 │       │   ├── treatment/
 │       │   ├── threat/         STRIDE models bound to GRC state
 │       │   ├── compliance/     frameworks, requirements, the Statement of Applicability
+│       │   ├── review/         effectiveness review after a control is repaired
+│       │   ├── identity/       users, roles, sign-in and single sign-on
+│       │   ├── dashboard/      the Engine page, settings and scheduled-job endpoints
 │       │   ├── cascades.py     every cross-module propagation, in one file
 │       │   └── jobs.py         the time-based invariants
 │       └── seed.py
@@ -220,7 +225,7 @@ Adding a module means writing `models.py`, `machine.py`, `invariants.py`,
 
 **10 state machines · 70 gated transitions · 65 invariants · 30 cascade events**
 
-Nine state machines, one per row, each declared in
+Ten state machines, one per row, each declared in
 `modules/<domain>/machine.py` and specified in the section named beside it.
 
 | Lifecycle | States | Specification |
@@ -234,10 +239,11 @@ Nine state machines, one per row, each declared in
 | Threat model | Scope → Decomposition → Threat_Analysis → Mitigation_Design → Review ⇄ Active → Deprecated, or Abandoned | [§7](../specification/state-transitions.md#7-threat-model-lifecycle-8-states) |
 | Treatment | Proposed → Validated → Approved → In_Progress → Complete, or Cancelled | [§8](../specification/state-transitions.md#8-treatment-lifecycle-6-states) |
 | Requirement assessment | Not_Assessed → Applicable ⇄ Covered ⇄ Gap ⇄ Compensating, or Not_Applicable | [§9](../specification/state-transitions.md#9-requirement-assessment-lifecycle-6-states) |
+| Control effectiveness review | Open → Completed, or Cancelled | [§11](../specification/state-transitions.md#11-control-effectiveness-review-lifecycle-3-states) |
 
-Invariants: **RINV-1..13**, **CINV-1..12**, **PINV-1..9**, **TINV-1..11**,
+Invariants: **RINV-1..16**, **CINV-1..15**, **PINV-1..10**, **TINV-1..12**,
 **AINV-1..4** and **AINV-6..10**, plus **SEP-1**, **PE-5** and **TM-PARTIAL**.
-That is 57, and it matches the
+That is 65, and it matches the
 [invariants catalogue](../specification/invariants-catalogue.md) because CI
 compares the two on every push. Every one is listed at
 `/api/engine/invariants` with its enforcement layer and mechanism, and the
@@ -310,11 +316,8 @@ docker compose exec api python smoke_test.py
 ```
 
 Expect zero failures. CI asserts the state machine, transition, invariant and
-cascade counts published above against the code, and it now asserts each suite
-total in the comments above against what that suite actually reports when it
-runs, so neither can drift again. The totals used to be restated here as prose
-as well, and the two copies disagreed without anyone noticing, which is the
-argument for stating a figure once and letting the build hold it to the run.
+cascade counts published above against the code, and each suite total in the
+comments above against what that suite reports when it runs.
 
 Two further checks run against the schema rather than the API:
 

@@ -8,11 +8,15 @@ differ accordingly.
 | Repository root | The framework: specification, architecture, methodology | [CC BY 4.0](./LICENSE) |
 | [`platform/`](./platform) | The reference implementation, a working GRC platform | [Apache 2.0](./platform/LICENSE) |
 
+Everyone taking part follows the [code of conduct](./CODE_OF_CONDUCT.md). Issues
+start from a template: a platform bug, or a framework change proposal. A
+vulnerability is reported privately, as [SECURITY.md](./SECURITY.md) describes.
+
 ---
 
 ## Contributing to the framework
 
-The framework is a reference architecture derived from public-domain sources
+The framework is a reference architecture derived from publicly available sources
 (NIST SP 800-30, ISO 27005, FAIR, NIST RMF). It is deliberately opinionated, and
 its structure is the point: changes that dilute the precision are not
 improvements.
@@ -50,7 +54,7 @@ saves an argument later.
 rules, as two rulesets.
 
 - **For everyone, the maintainer included:** every change arrives by pull
-  request, all three CI jobs pass on a branch up to date with main, and main
+  request, all three required CI checks pass on a branch up to date with main, and main
   cannot be force-pushed or deleted.
 - **Review:** one approval, plus code-owner review on the paths in
   [CODEOWNERS](./.github/CODEOWNERS). Approvals are dismissed when new commits
@@ -91,8 +95,9 @@ kinds, and they carry different weight:
 
 **3. Move every affected document together.** `codified-rules.md` is the source
 of truth. `state-transitions.md`, `invariants-catalogue.md` and `data-model.md`
-derive from it, and a pull request that updates one and not the others will fail
-CI rather than be caught in review:
+derive from it. A pull request that updates one and not the others is caught in
+review; CI checks the parts that can be checked mechanically, the invariant
+catalogue and the specification references:
 
 ```bash
 python tools/check_invariant_drift.py     # code and catalogue agree
@@ -266,7 +271,7 @@ removes.
 
 ### Code style
 
-There is no formatter configured yet, so match the surrounding code:
+Ruff lints the Python (`ruff.toml`); there is no formatter, so match the surrounding code:
 
 - `from __future__ import annotations` at the top of every module
 - Module docstrings explain *why* the module exists, not what it does

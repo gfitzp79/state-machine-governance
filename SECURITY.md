@@ -56,8 +56,10 @@ Credit is given in the advisory unless you ask otherwise.
 **Out of scope**
 
 - The known limitations listed in [`platform/README.md`](./platform/README.md),
-  which are documented rather than hidden: currently the local-password
-  authentication default
+  which are documented rather than hidden
+- Behaviour that a Low or Medium complexity profile relaxes by design, such as
+  one person holding both sides of a decision when separation of duties is
+  switched off
 - Findings that depend on the demo dataset, which is enabled only when
   `SEED_DEMO_DATA=true` and which the application refuses to combine with a
   non-development environment
@@ -79,7 +81,8 @@ Before it holds real governance data:
 - Set `SEED_DEMO_DATA=false`. The demo dataset includes a published password and
   an account holding the `Admin` role.
 - Terminate TLS in front of nginx.
-- Replace local password authentication with your identity provider.
+- Configure single sign-on with your identity provider and set
+  `PASSWORD_SIGN_IN=false`.
 - Read the [AI tool lifecycle model](./architecture/ai-tool-lifecycle.md). It
   applies to this tool as much as to anything you build from the framework: a
   named owner before Build, prompt and application telemetry in the SIEM before

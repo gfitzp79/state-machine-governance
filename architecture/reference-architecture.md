@@ -66,7 +66,7 @@ Full invariant catalogue: [Codified Rules](../specification/codified-rules.md)
 
 ### 2.1 Schema Overview
 
-The schema is derived directly from the governance specification. 39 tables across 7 domains: Platform and Identity, Risk Management, Control Management, Treatment Management, Policy and Standards, Vendor and Third-Party Risk, and Threat Management.
+The schema is derived directly from the governance specification. 50 tables across 8 domains: Platform and Identity, Risk Management, Control Management, Treatment Management, Policy and Standards, Vendor and Third-Party Risk, Threat Management, and Compliance and Assurance.
 
 Full schema with all table definitions, column specifications, FK relationships, named constraints, and schema-level invariant enforcement: [Data Model](./data-model.md).
 
@@ -167,11 +167,11 @@ def accept_risk(risk_id, payload):
 
 ### 5.3 Authentication
 
-The platform is designed for OIDC integration. Authentication is abstracted behind a provider interface:
+The platform signs people in locally or through any OpenID Connect provider:
 
-- **Development**: Local auth provider with username/password
-- **Production**: OIDC provider (e.g. Okta, Azure AD, Cognito) with JWKS validation
-- **Role sync**: OIDC group claims mapped to platform role groups
+- **Local**: email and password, with lockout after repeated failures. Switched off with `PASSWORD_SIGN_IN=false`.
+- **Single sign-on**: Okta, Microsoft Entra ID, Google Workspace, Keycloak or ADFS, using the authorisation-code flow with PKCE and ID tokens checked against the provider's published keys.
+- **Roles**: assigned inside the platform, never taken from the provider's group claims (USR-11). The provider proves who someone is; the platform decides what they may do.
 
 ---
 

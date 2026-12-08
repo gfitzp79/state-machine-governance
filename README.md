@@ -1,12 +1,67 @@
-# The State Machine Model
+# State Machine Governance
 
-**A Reference Architecture for Specification-Driven Security Tooling Built with Agentic AI**
+[![CI](https://github.com/gfitzp79/state-machine-governance/actions/workflows/ci.yml/badge.svg)](https://github.com/gfitzp79/state-machine-governance/actions/workflows/ci.yml)
+[![Framework: CC BY 4.0](https://img.shields.io/badge/framework-CC%20BY%204.0-lightgrey.svg)](./LICENSE)
+[![Platform: Apache 2.0](https://img.shields.io/badge/platform-Apache%202.0-blue.svg)](./platform/LICENSE)
+
+**An open-source GRC platform, and the specification it is built from, in which
+the rules are enforced by the system instead of written down and hoped for.**
+
+Risks, controls, policies, threat models and compliance requirements each move
+through a lifecycle that refuses what the rules do not allow, and names the rule
+when it does. A change to one record moves the records that depend on it: a
+failed control test freezes the linked risk's score, reopens the threat it
+mitigated and returns the compliance requirement it covered to a gap, in one
+transaction.
+
+## What you get
+
+- **Enforced lifecycles.** Every step names the rule that refused it, and every
+  change lands in an audit trail that cannot be edited.
+- **Threat modelling wired into GRC.** Engineering's threat models sit beside the
+  risk register: a threat that cannot be mitigated in time becomes a risk, and a
+  failed control reopens the threat it covered.
+- **Low, Medium or High complexity.** An Admin chooses how much process runs,
+  from one person to a risk committee, without a restart. A step switched off
+  shows as not required, never as met. See
+  [codified-rules §25](./specification/codified-rules.md#25-complexity-profiles).
+- **Your operating model as configuration.** Appetite bands, roles, who approves
+  each step, and the compliance frameworks you answer to, in one file under
+  version control.
+- **Single sign-on.** Okta, Microsoft Entra ID, Google Workspace, Keycloak or
+  ADFS over OpenID Connect, with roles still assigned inside the platform.
+- **One command to run.** Docker is the only prerequisite.
+
+## Run it
+
+The reference implementation is in [`/platform`](./platform). It is a working,
+open-source GRC platform: modular, object-oriented, dockerised, and licensed
+Apache-2.0.
+
+```bash
+git clone https://github.com/gfitzp79/state-machine-governance.git
+cd state-machine-governance/platform
+cp .env.example .env
+docker compose up -d
+```
+
+Open <http://localhost:8080> and sign in as `analyst@example.com` / `changeme123`.
+
+**10 state machines · 70 gated transitions · 65 invariants · 30 cascade events**,
+served live from the running engine at `/api/engine/*` rather than transcribed
+into a document that can drift.
+
+Your operating model lives in
+[`platform/config/governance.yml`](./platform/config/governance.yml): appetite
+bands, control families, roles, who may make each lifecycle decision,
+acceptance windows, escalation SLAs, and everything this specification marks
+`[CUSTOMISE]`.
+Aligning the platform to your framework is a file edit and a restart, not a fork.
+See the [configuration guide](./platform/docs/CONFIGURATION.md).
 
 ---
-> **Framework & IP Disclaimer:** This repository represents independent research. All data models, state transitions, and system invariants are strictly based on generic, public-domain industry frameworks (NIST SP 800-30, ISO 27005, FAIR). This codebase does not contain, reflect, or represent proprietary intellectual property, internal product roadmaps, or specific use-cases of any current or former employer. Read the full [disclaimer.md](./disclaimer.md).
----
 
-## What This Is
+## What this repository is
 
 A reference architecture and methodology for building security tooling that enforces state machine logic natively, using specification-driven agentic AI development. The reference implementation is a GRC platform. The methodology applies to any security domain where the gap between policy intent and tool enforcement is wide.
 
@@ -99,43 +154,13 @@ accumulating quietly.
 
 ---
 
-## Run It
-
-The reference implementation is in [`/platform`](./platform). It is a working,
-open-source GRC platform: modular, object-oriented, dockerised, and licensed
-Apache-2.0.
-
-```bash
-git clone https://github.com/gfitzp79/state-machine-governance.git
-cd state-machine-governance/platform
-cp .env.example .env
-docker compose up -d
-```
-
-Open <http://localhost:8080> and sign in as `analyst@example.com` / `changeme123`.
-Docker is the only prerequisite.
-
-**10 state machines · 70 gated transitions · 65 invariants · 30 cascade events**,
-served live from the running engine at `/api/engine/*` rather than transcribed
-into a document that can drift.
-
-Your operating model lives in
-[`platform/config/governance.yml`](./platform/config/governance.yml): appetite
-bands, control families, roles, who may make each lifecycle decision,
-acceptance windows, escalation SLAs, and everything this specification marks
-`[CUSTOMISE]`.
-Aligning the platform to your framework is a file edit and a restart, not a fork.
-See the [configuration guide](./platform/docs/CONFIGURATION.md).
-
----
-
 ## The GRC Platform
 
 The reference implementation demonstrates state machine governance applied to a multi-module GRC platform. Each section below names the specification section it implements, so the rule and the behaviour can be read side by side.
 
 ### Risk Lifecycle
 
-Multi-phase lifecycle with hard-coded gate enforcement. Critical risks cannot be accepted. Mitigate requires linked controls via FK. Residual gate requires all five conditions confirmed. GRC Engineer validation required before treatments advance. A risk above appetite cannot be closed by explaining it. Re-assessment and reopening start a new cycle and keep the old one in history. Full detail: [State Transitions](./specification/state-transitions.md).
+Multi-phase lifecycle with enforced gates. Critical risks cannot be accepted. Mitigate requires linked controls via FK. In the default High profile, the residual gate requires all five conditions confirmed. GRC Engineer validation required before treatments advance. A risk above appetite cannot be closed by explaining it. Re-assessment and reopening start a new cycle and keep the old one in history. Full detail: [State Transitions](./specification/state-transitions.md).
 
 ### Cross-Entity Propagation
 
@@ -155,7 +180,7 @@ Three separate checks. Each gate names who may fire it. Each kind of record name
 
 ### Agent Identity
 
-System-signed tokens (OAuth 2.0 / SPIFFE/SPIRE). Scope-bounded permissions. Proposal/execution separation. Immutable audit. Out-of-scope attempts trigger suspension. Full detail: [Reference Architecture](./architecture/reference-architecture.md).
+Specified in the reference architecture, not built in the platform. System-signed tokens (OAuth 2.0 / SPIFFE/SPIRE), scope-bounded permissions, proposal and execution separation, immutable audit, and suspension on an out-of-scope attempt. Full detail: [Reference Architecture](./architecture/reference-architecture.md).
 
 ---
 
@@ -186,11 +211,11 @@ Core principle: fix the specification, not the code. Validate by running the bus
 | Requirement | Regulation | Implementation |
 |---|---|---|
 | Continuous ICT risk monitoring with documented response | DORA Article 9 | Cross-entity FK propagation: issues and findings cascade to risk records |
-| Incident management feeds back into risk register | DORA Article 11 | Planned: incident records will carry FK to risk records with a closure gate requiring risk record update. Specification in progress: see [appendix.md](./appendix.md#vulnerability-management) for the adjacent pattern. |
+| Incident management feeds back into risk register | DORA Article 17 | Planned: incident records will carry FK to risk records with a closure gate requiring risk record update. Specification in progress: see [appendix.md](./appendix.md#vulnerability-management) for the adjacent pattern. |
 | ICT risk management framework maintained and reviewed | DORA Article 6 | Framework codified as machine-readable rule set. Changes trigger re-assessment cascade |
-| ICT third-party register | DORA Article 28 | Third-party risk module: schema extension defined, state machine specified |
-| AI system lifecycle documentation | EU AI Act Article 18 | Lifecycle model: Ideation through Deprecation artefacts satisfy technical documentation requirements |
-| Continuous auth for all entities | NIST SP 800-207 | Agent identity layer: scope-bounded enforcement, immutable audit |
+| ICT third-party register | DORA Article 28 | Specified, not yet built: schema extension defined, state machine specified |
+| AI system technical documentation | EU AI Act Article 11 | Lifecycle model: Ideation through Deprecation artefacts satisfy technical documentation requirements |
+| Continuous auth for all entities | NIST SP 800-207 | Specified, not yet built: agent identity layer with scope-bounded enforcement and immutable audit |
 | Agentic scope containment | OWASP Agentic Security | Scope-bounded permissions prevent excessive agency |
 
 ---
@@ -226,6 +251,10 @@ This repository carries two licences, deliberately.
 | Repository root | The framework: specification, architecture, methodology | [CC BY 4.0](./LICENSE) |
 | [`/platform`](./platform) | The reference implementation (software) | [Apache 2.0](./platform/LICENSE) |
 
+To attribute the framework, cite *State Machine Governance* by Gavin Fitzpatrick,
+with a link to this repository and the licence; [CITATION.cff](./CITATION.cff)
+carries the details.
+
 Creative Commons advises against applying its licences to software, so the
 implementation carries a licence built for code: permissive, with an explicit
 patent grant and contributor terms.
@@ -240,13 +269,6 @@ pre-1.0 because it has not yet been run in anger by anybody but its author. See
 
 ---
 
-## Related
-
-- LinkedIn article: *Governance Is a State Machine. We've Been Treating It Like a Spreadsheet.* (link to follow)
-- LinkedIn post series (links to follow)
-
----
-
 ## Author
 
 **Gavin Fitzpatrick**: Security architecture, GRC engineering, agentic AI development.
@@ -254,3 +276,11 @@ pre-1.0 because it has not yet been run in anger by anybody but its author. See
 Two decades of experience scaling security programs across enterprise technology and financial services, including Meta, Coinbase, and enterprise data protection. MSc Security and Forensics. CISM. ISO 27001 Lead Implementer. Professional Diploma in AI. SANS DevSecOps.
 
 Finds the problem. Builds the solution.
+
+---
+
+This repository is independent research. Its data models, state transitions and
+invariants are based on publicly available industry frameworks (NIST SP 800-30,
+ISO 27005, FAIR) and do not contain or represent the intellectual property,
+roadmaps or use cases of any current or former employer. See
+[disclaimer.md](./disclaimer.md).

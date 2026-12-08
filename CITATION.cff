@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use or adapt this framework, please cite it as below."
+title: "State Machine Governance"
+abstract: "A specification for governance, risk and compliance tooling in which the rules are enforced as state machines, and an open-source reference platform built from it."
+authors:
+  - family-names: Fitzpatrick
+    given-names: Gavin
+repository-code: "https://github.com/gfitzp79/state-machine-governance"
+license: CC-BY-4.0
+keywords:
+  - GRC
+  - governance
+  - risk management
+  - threat modelling
+  - state machine
+  - compliance

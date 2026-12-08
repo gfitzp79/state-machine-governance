@@ -12,9 +12,15 @@ deliberate: it means running it cannot put licensed content somewhere a
 Usage, from the repository root with the stack running:
 
     docker compose -f platform/docker-compose.yml cp \\
+        tools/import_framework.py api:/srv/import_framework.py
+    docker compose -f platform/docker-compose.yml cp \\
         my-annex-a.csv api:/tmp/annex-a.csv
     docker compose -f platform/docker-compose.yml exec api \\
-        python /srv/../tools/import_framework.py ISO-27001-2022 /tmp/annex-a.csv
+        python import_framework.py ISO-27001-2022 /tmp/annex-a.csv
+
+The api image is built from platform/backend only, so the tool is copied in
+first. From Git Bash on Windows, prefix the exec line with MSYS_NO_PATHCONV=1
+so /tmp/annex-a.csv is not rewritten into a Windows path.
 
 or, if you run the backend directly:
 
@@ -69,7 +75,7 @@ def main(argv: list[str]) -> int:
         return 1
 
     # Imported late so the usage message works without a database.
-    import app.db_init  # noqa: F401  registers every model
+    import app.main  # noqa: F401  registers every model, across every module
     from sqlalchemy import select
 
     from app.core.db import SessionLocal
