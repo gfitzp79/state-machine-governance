@@ -487,6 +487,164 @@ permissions:
     threat_model: [AppSec_Lead, AppSec_Engineer]
 
 # ---------------------------------------------------------------------------
+# Who moves each record through its lifecycle
+# Specification: codified-rules section 2.5 (PERM-2, PERM-8),
+# state-transitions for what each gate checks
+#
+# Each lifecycle step is a gate, and each gate names the roles that may fire
+# it. These are the roles the specification recommends. Change them to match
+# how your organisation decides: if your risk committee closes risks rather
+# than your CISO, define a Risk_Committee role under roles and name it on
+# GATE_CLOSURE.
+#
+# - A gate you remove from this section keeps its default roles.
+# - A gate cannot be left empty, because nobody could then make that decision.
+# - Every role named must be defined under roles. The API refuses to start on
+#   an unknown role, gate or lifecycle, and says which.
+# - Changing who may fire a gate never removes what the gate checks. Rules that
+#   belong to a named person still apply whatever the roles say: the risk's
+#   own owner confirms its readout, an approver records their own approval,
+#   and acceptance needs the seniority set under acceptance.
+# - Transitions the platform makes itself, such as an exception expiring on
+#   its date, are not listed and cannot be given to a person.
+#
+# [CUSTOMISE] Admin is on every gate except the effectiveness review's, so a
+# stuck record can be moved. Remove it where your separation of duties says it
+# should not be.
+# ---------------------------------------------------------------------------
+transitions:
+  risk:
+    # Intake to Preconditions
+    GATE_INTAKE_COMPLETE: [Risk_Analyst, GRC_Engineer, CISO, Admin]
+    # Preconditions to Scoring
+    GATE_PRECONDITIONS_MET: [Risk_Analyst, GRC_Engineer, CISO, Admin]
+    # Scoring to Treatment
+    GATE_SCORING_COMPLETE: [Risk_Analyst, GRC_Engineer, CISO, Admin]
+    # Treatment to Readout
+    GATE_TREATMENT_ALIGNED: [Risk_Analyst, GRC_Engineer, CISO, Admin]
+    # Readout to Evidence Residual
+    GATE_READOUT_COMPLETE: [Risk_Analyst, Risk_Owner, CISO, Admin]
+    # Readout to Treatment, Evidence Residual to Treatment, Monitoring to Treatment
+    GATE_TREATMENT_REVISED: [Risk_Analyst, GRC_Engineer, CISO, Admin]
+    # Evidence Residual to Monitoring
+    GATE_RESIDUAL_VALIDATED: [Risk_Analyst, GRC_Engineer, CISO, Admin]
+    # Monitoring to Preconditions
+    GATE_REASSESSMENT: [Risk_Analyst, GRC_Engineer, CISO, Admin]
+    # Monitoring to Closed
+    GATE_CLOSURE: [Risk_Owner, CISO, Admin]
+    # Closed to Preconditions
+    GATE_REOPEN: [CISO, Admin]
+  treatment:
+    # Proposed to Validated
+    GATE_TREATMENT_VALIDATED: [GRC_Engineer, CISO, Admin]
+    # Validated to Approved
+    GATE_TREATMENT_APPROVED: [Risk_Owner, CISO, Admin, GRC_Engineer]
+    # Approved to In Progress
+    GATE_TREATMENT_STARTED: [Risk_Treatment_Owner, GRC_Engineer, CISO, Admin]
+    # In Progress to Complete
+    GATE_TREATMENT_COMPLETE: [Risk_Treatment_Owner, GRC_Engineer, CISO, Admin]
+    # any state to Cancelled
+    GATE_TREATMENT_CANCELLED: [Risk_Owner, CISO, Admin]
+  control_objective:
+    # Design to Implementation
+    GATE_CONTROL_IMPLEMENTATION: [Control_Owner, GRC_Engineer, CISO, Admin]
+    # Implementation to Operating
+    GATE_CONTROL_OPERATING: [Control_Owner, GRC_Engineer, CISO, Admin]
+    # Operating to Failure
+    GATE_CONTROL_FAILURE: [Control_Owner, Risk_Analyst, GRC_Engineer, CISO, Admin]
+    # Failure to Operating
+    GATE_CONTROL_RECOVERED: [Control_Owner, GRC_Engineer, CISO, Admin]
+    # Failure to Redesign
+    GATE_CONTROL_REDESIGN: [Control_Owner, GRC_Engineer, CISO, Admin]
+    # Redesign to Implementation
+    GATE_CONTROL_REBUILD: [Control_Owner, GRC_Engineer, CISO, Admin]
+    # any state to Deprecated
+    GATE_CONTROL_RETIREMENT: [Control_Owner, CISO, Admin]
+  control_activity:
+    # Draft to Active
+    GATE_ACTIVITY_ACTIVE: [Control_Owner, GRC_Engineer, CISO, Admin]
+    # Active to Suspended
+    GATE_ACTIVITY_SUSPEND: [Control_Owner, GRC_Engineer, CISO, Admin]
+    # Suspended to Active
+    GATE_ACTIVITY_RESUME: [Control_Owner, GRC_Engineer, CISO, Admin]
+    # Active to Retired, Suspended to Retired
+    GATE_ACTIVITY_RETIRE: [Control_Owner, CISO, Admin]
+  control_deployment:
+    # Planned to Active
+    GATE_DEPLOYMENT_ACTIVE: [Control_Owner, Control_Operator, GRC_Engineer, CISO, Admin]
+    # Active to Degraded
+    GATE_DEPLOYMENT_DEGRADED: [Control_Owner, Control_Operator, GRC_Engineer, CISO, Admin]
+    # Active to Failed, Degraded to Failed
+    GATE_DEPLOYMENT_FAILED: [Control_Owner, Control_Operator, GRC_Engineer, CISO, Admin]
+    # Degraded to Active
+    GATE_DEPLOYMENT_RESTORED: [Control_Owner, Control_Operator, GRC_Engineer, CISO, Admin]
+    # Failed to Active
+    GATE_DEPLOYMENT_REMEDIATED: [Control_Owner, Control_Operator, GRC_Engineer, CISO, Admin]
+    # any state to Decommissioned
+    GATE_DEPLOYMENT_DECOMMISSION: [Control_Owner, CISO, Admin]
+  control_review:
+    # Open to Completed
+    GATE_REVIEW_COMPLETED: [Control_Analyst]
+    # Open to Cancelled
+    GATE_REVIEW_CANCELLED: [Control_Analyst, CISO]
+  policy:
+    # Draft to Under Review
+    GATE_POLICY_REVIEW: [Policy_Owner, GRC_Engineer, CISO, Admin]
+    # Under Review to Draft
+    GATE_POLICY_RETURN: [Policy_Owner, CISO, Admin]
+    # Under Review to Approved
+    GATE_POLICY_APPROVED: [CISO, Admin]
+    # Approved to Active
+    GATE_POLICY_ACTIVE: [Policy_Owner, CISO, Admin]
+    # Active to Under Revision
+    GATE_POLICY_REVISION: [Policy_Owner, GRC_Engineer, CISO, Admin]
+    # Under Revision to Approved
+    GATE_POLICY_REVISION_APPROVED: [CISO, Admin]
+    # Active to Deprecated
+    GATE_POLICY_DEPRECATION: [CISO, Admin]
+    # Deprecated to Under Review
+    GATE_POLICY_REINSTATE: [CISO, Admin]
+  policy_exception:
+    # Requested to Approved
+    GATE_EXCEPTION_APPROVED: [Policy_Owner, CISO, Admin]
+    # Requested to Rejected
+    GATE_EXCEPTION_REJECTED: [Policy_Owner, CISO, Admin]
+  threat_model:
+    # Scope to Decomposition
+    GATE_TM_DECOMPOSITION: [AppSec_Lead, AppSec_Engineer, System_Owner, GRC_Engineer, Admin]
+    # Decomposition to Threat Analysis
+    GATE_TM_ANALYSIS: [AppSec_Lead, AppSec_Engineer, System_Owner, GRC_Engineer, Admin]
+    # Threat Analysis to Mitigation Design
+    GATE_TM_MITIGATION: [AppSec_Lead, AppSec_Engineer, System_Owner, GRC_Engineer, Admin]
+    # Mitigation Design to Review
+    GATE_TM_REVIEW: [AppSec_Lead, AppSec_Engineer, System_Owner, GRC_Engineer, Admin]
+    # Review to Mitigation Design
+    GATE_TM_REWORK: [AppSec_Lead, AppSec_Engineer, System_Owner, GRC_Engineer, Admin]
+    # Review to Active
+    GATE_TM_SIGNOFF: [AppSec_Lead, AppSec_Engineer, System_Owner, GRC_Engineer, Admin]
+    # Active to Review
+    GATE_TM_REOPENED: [AppSec_Lead, AppSec_Engineer, System_Owner, GRC_Engineer, Admin]
+    # Active to Deprecated
+    GATE_TM_DEPRECATED: [AppSec_Lead, System_Owner, CISO, Admin]
+    # any state to Abandoned
+    GATE_TM_ABANDONED: [AppSec_Lead, System_Owner, GRC_Engineer, Admin]
+  requirement_assessment:
+    # Not Assessed to Applicable
+    GATE_REQUIREMENT_IN_SCOPE: [Risk_Analyst, GRC_Engineer, Control_Owner, CISO, Admin]
+    # Not Assessed to Not Applicable
+    GATE_REQUIREMENT_EXCLUDED: [GRC_Engineer, CISO, Admin]
+    # Not Applicable to Applicable
+    GATE_REQUIREMENT_RESCOPED: [GRC_Engineer, CISO, Admin]
+    # Applicable to Covered, Compensating to Covered, Gap to Covered
+    GATE_REQUIREMENT_COVERED: [Risk_Analyst, GRC_Engineer, Control_Owner, CISO, Admin]
+    # Applicable to Compensating, Gap to Compensating
+    GATE_REQUIREMENT_COMPENSATING: [GRC_Engineer, CISO, Admin]
+    # Applicable to Gap, Covered to Gap, Compensating to Gap
+    GATE_REQUIREMENT_GAP: [Risk_Analyst, GRC_Engineer, Control_Owner, CISO, Admin]
+    # Covered to Applicable
+    GATE_REQUIREMENT_REASSESS: [Risk_Analyst, GRC_Engineer, Control_Owner, CISO, Admin]
+
+# ---------------------------------------------------------------------------
 # Escalation and SLA windows, in calendar days
 # Specification: codified-rules section 6, state-transitions section 8
 # ---------------------------------------------------------------------------

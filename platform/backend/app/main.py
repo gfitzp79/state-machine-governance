@@ -12,6 +12,8 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.config import SHIPPED_SECRETS, settings
 from app.core import authz
+from app.core.governance import governance
+from app.engine.state_machine import MACHINES, TransitionConfigError
 from app.core.errors import DomainError
 from app.db_init import bootstrap
 
@@ -122,6 +124,16 @@ def health() -> dict[str, str]:
 # used to behave exactly like one that needs none, which is how five record
 # types went unprotected. `register` includes the routers and stops the
 # application from starting if any write route has no guard.
+# PERM-8: every lifecycle named under transitions in governance.yml exists.
+# Each lifecycle checks its own gates as it is defined; only here are they all
+# known, so only here can a misspelt lifecycle be caught.
+_unknown = sorted(set(governance.transition_roles) - set(MACHINES))
+if _unknown:
+    raise TransitionConfigError(
+        "transitions in governance.yml names lifecycles that do not exist: "
+        + ", ".join(_unknown) + ". The lifecycles are: " + ", ".join(sorted(MACHINES))
+    )
+
 authz.register(
     app,
     (

@@ -33,6 +33,12 @@ const SECTIONS: { id: string; title: string; keys: string[]; note?: string }[] =
   { id: 'taxonomy', title: 'Risk and policy taxonomy', keys: ['risk', 'policy'] },
   { id: 'threat', title: 'Threat and compliance', keys: ['threat', 'compliance'] },
   { id: 'people', title: 'Roles and permissions', keys: ['roles', 'permissions', 'ownership_by_severity', 'seniority_ladder'] },
+  {
+    id: 'transitions',
+    title: 'Who moves records',
+    keys: ['transitions'],
+    note: 'Each lifecycle step is a gate, and these are the roles that may fire each one. Changed is Yes where your configuration differs from the roles the specification recommends. Set them under transitions in governance.yml.',
+  },
   { id: 'escalation', title: 'Escalation and treatment', keys: ['escalation', 'treatment'] },
 ]
 

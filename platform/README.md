@@ -268,8 +268,8 @@ The smoke test walks every claim above against a live API, including the full
 cascade and direct-SQL attempts to bypass the service layer.
 
 ```bash
-docker compose exec api python config_test.py     # 33 tests: the configuration layer
-docker compose exec api python smoke_test.py      # 359 tests: the enforcement layer
+docker compose exec api python config_test.py     # 48 tests: the configuration layer
+docker compose exec api python smoke_test.py      # 364 tests: the enforcement layer
 ```
 
 `config_test.py` proves both halves of configurability: that invalid governance

@@ -271,6 +271,84 @@ def main() -> int:
         == 1,
     )
 
+    section("Who moves records is configurable, and checked (PERM-8)")
+
+    def set_gate(entity, gate, roles):
+        def mutate(raw):
+            raw.setdefault("transitions", {}).setdefault(entity, {})[gate] = roles
+        return mutate
+
+    rejects("an unknown role on a gate is refused",
+            set_gate("risk", "GATE_CLOSURE", ["Risk_Comittee"]), "not in roles.definitions")
+    rejects("an empty gate is refused, rather than read as nobody",
+            set_gate("risk", "GATE_CLOSURE", []), "at least one role")
+    rejects("a gate that is not a list is refused",
+            set_gate("risk", "GATE_CLOSURE", "CISO"), "at least one role")
+
+    def committee(raw):
+        raw["roles"]["definitions"].append(
+            {"id": "Risk_Committee", "level": 5, "description": "Closes and reopens risks"})
+        raw.setdefault("transitions", {}).setdefault("risk", {})["GATE_CLOSURE"] = ["Risk_Committee", "Admin"]
+
+    accepts("a new role can be given a gate", committee,
+            lambda c: c.transition_roles["risk"]["GATE_CLOSURE"] == ("Risk_Committee", "Admin"))
+    accepts("the section is optional: leaving it out keeps every default",
+            lambda raw: raw.pop("transitions", None),
+            lambda c: c.transition_roles == {})
+
+    # The lifecycle applies what the configuration says, on a copy so the
+    # real machine is left as the shipped file set it.
+    import app.main  # noqa: F401  (defines every lifecycle)
+    from app.engine.state_machine import MACHINES, TransitionConfigError
+
+    risk = copy.deepcopy(MACHINES["risk"])
+    shipped = risk.lookup("Monitoring", "Closed").roles
+    config, _ = build(committee)
+    risk.configure_roles(config.transition_roles["risk"])
+    closing = risk.lookup("Monitoring", "Closed")
+    check("the lifecycle takes the configured roles",
+          closing.roles == ("Risk_Committee", "Admin"), closing.roles)
+    check("and remembers the default it replaced",
+          risk.default_roles("GATE_CLOSURE") == shipped, risk.default_roles("GATE_CLOSURE"))
+    check("the description shows both, so an operator can see what changed",
+          any(t["gate"] == "GATE_CLOSURE" and t["roles"] == ["Risk_Committee", "Admin"]
+              and t["default_roles"] == list(shipped) for t in risk.describe()["transitions"]))
+    check("other gates keep their roles",
+          risk.lookup("Closed", "Preconditions").roles == MACHINES["risk"].lookup("Closed", "Preconditions").roles)
+
+    revised = copy.deepcopy(MACHINES["risk"])
+    revised.configure_roles({"GATE_TREATMENT_REVISED": ("CISO",)})
+    check("a gate covering several steps changes all of them together",
+          all(revised.lookup(src, "Treatment").roles == ("CISO",)
+              for src in ("Readout", "Evidence_Residual", "Monitoring")))
+
+    def refuses(name, machine, by_gate, fragment):
+        try:
+            copy.deepcopy(MACHINES[machine]).configure_roles(by_gate)
+            check(name, False, "it was applied")
+        except TransitionConfigError as exc:
+            check(name, fragment in str(exc), str(exc)[:160])
+
+    refuses("a gate the lifecycle does not have is refused, with the gates it has",
+            "risk", {"GATE_CLOSE": ("CISO",)}, "GATE_CLOSURE")
+    refuses("a transition only the platform makes cannot be given to a person",
+            "policy_exception", {"GATE_EXCEPTION_EXPIRED": ("CISO",)}, "made by the platform")
+    refuses("an empty gate is refused by the lifecycle too",
+            "risk", {"GATE_CLOSURE": ()}, "nobody able")
+
+    # Every gate in the shipped file must exist and must match the default it
+    # documents, so the file is an honest list of who decides what.
+    import yaml
+
+    shipped_file = yaml.safe_load(open(load_governance().source, encoding="utf-8")).get("transitions", {})
+    documented = {(e, g) for e, gates in shipped_file.items() for g in gates}
+    person_gates = {(e, t.gate) for e, m in MACHINES.items() for t in m.transitions if t.roles}
+    check("the shipped file lists every gate a person fires, and nothing else",
+          documented == person_gates, sorted(documented ^ person_gates)[:6])
+    drift = [(e, g) for (e, g) in documented
+             if tuple(shipped_file[e][g]) != MACHINES[e].default_roles(g)]
+    check("and the shipped roles are the specification's defaults", not drift, drift[:6])
+
     section("Audit entries survive non-primitive values")
     from datetime import date, datetime
     from decimal import Decimal

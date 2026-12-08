@@ -91,14 +91,26 @@ def editors(kind: str, *also: str, what: str | None = None) -> Any:
     return Depends(Guard(what or "changing " + article + noun, roles=also, edit=kind))
 
 
+class _GateGuard(Guard):
+    """Read from the machine each time, so the route admits whoever the
+    configured gates admit (PERM-8) rather than a copy taken at import."""
+
+    def __init__(self, machine: Any, also: tuple[str, ...]) -> None:
+        super().__init__("moving a " + machine.entity.replace("_", " ") + " through its lifecycle")
+        self._machine = machine
+        self._also = also
+
+    def allowed(self) -> tuple[str, ...]:
+        names: list[str] = []
+        for transition in self._machine.transitions:
+            names.extend(transition.roles)
+        return tuple(dict.fromkeys(names + list(self._also)))
+
+
 def gate(machine: Any, *also: str) -> Any:
     """A lifecycle transition: anyone who could fire some gate of this machine.
     The machine then checks the roles of the specific gate (PERM-2)."""
-    names: list[str] = []
-    for transition in machine.transitions:
-        names.extend(transition.roles)
-    return Depends(Guard("moving a " + machine.entity.replace("_", " ") + " through its lifecycle",
-                         roles=tuple(dict.fromkeys(names)) + also))
+    return Depends(_GateGuard(machine, also))
 
 
 def anyone(reason: str) -> Any:

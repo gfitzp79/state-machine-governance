@@ -1638,6 +1638,23 @@ def main() -> int:
                 broken.append((path, code, str(body)[:120]))
         check("no GET route returns a server error", not broken, broken)
 
+    section("PERM-8: who moves records is read from the configuration")
+    status, gov = call("GET", "/config/governance", token=analyst)
+    served = gov.get("transitions") or {}
+    check("the operating model says who may fire every gate", status == 200 and len(served) == 10,
+          sorted(served))
+    closing = next((g for g in served.get("risk", []) if g["gate"] == "GATE_CLOSURE"), {})
+    check("including closing a risk", closing.get("roles") == ["Risk_Owner", "CISO", "Admin"], closing)
+    check("and says whether each differs from the default", "changed" in closing, closing)
+    check("the platform's own transitions are not offered to a person",
+          not any(g["gate"] == "GATE_EXCEPTION_EXPIRED" for g in served.get("policy_exception", [])))
+    status, machines_now = call("GET", "/engine/machines", token=analyst)
+    engine_roles = {(e, t["gate"]): tuple(t["roles"]) for e, m in machines_now.items()
+                    for t in m["transitions"] if t["roles"]}
+    config_roles = {(e, g["gate"]): tuple(g["roles"]) for e, gates in served.items() for g in gates}
+    check("the engine enforces exactly the roles the operating model shows",
+          engine_roles == config_roles, sorted(set(engine_roles.items()) ^ set(config_roles.items()))[:4])
+
     section("Engine introspection")
     status, machines = call("GET", "/engine/machines", token=analyst)
     # The engine page claims to show every lifecycle, so hold it to the source:

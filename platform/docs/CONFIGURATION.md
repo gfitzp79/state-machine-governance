@@ -42,6 +42,8 @@ the setting means, so you can read the rule before you change the number.
 | `threat.*` | Local acceptance window and promotion threshold | §19.3 |
 | `roles.definitions` | Your roles and their seniority ordering | §2.1 |
 | `roles.ownership_by_severity` | Minimum seniority to own a risk at each rating | §2.3 |
+| `permissions.edit` | Which roles may change each kind of record | §2.5 (PERM-1) |
+| `transitions` | Which roles may fire each lifecycle gate | §2.5 (PERM-8) |
 | `escalation.*` | Escalation and re-alignment windows | §6, §14 |
 | `treatment.*` | Effort bands and check-in cadence | §5.2 |
 
@@ -132,17 +134,54 @@ roles:
     - { id: Data_Protection_Officer, level: 4, description: Statutory DPO }
 ```
 
-The role becomes assignable immediately. To make it *meaningful*, so that it can
-fire a particular lifecycle transition, name it in that transition's `roles`
-tuple in the relevant `machine.py`. That part is deliberately code: which roles may fire
-which gates is part of your separation-of-duties design, and it belongs where it
-can be reviewed alongside the gate it guards.
+The role becomes assignable immediately. To make it *meaningful*, name it on the
+gates it decides, under `transitions` (next section), or in `permissions.edit` for
+the records it may change.
 
 Two constraints the loader enforces:
 
 - `Admin` and `CISO` must exist. The platform's own authorisation depends on them.
 - `CISO` must hold the highest level of any non-Admin role, because PINV-5
   requires policy approval at CISO or above.
+
+---
+
+## Worked example: a risk committee closes risks
+
+Every lifecycle step is a gate, and `transitions` says who may fire each one. The
+shipped file lists all 60 gates a person fires, with the roles the specification
+recommends. Suppose your risk committee, not your CISO, decides when a risk is
+closed and when a closed one is reopened:
+
+```yaml
+roles:
+  definitions:
+    # ... existing roles ...
+    - { id: Risk_Committee, level: 5, description: Closes and reopens risks }
+
+transitions:
+  risk:
+    GATE_CLOSURE: [Risk_Committee, Admin]
+    GATE_REOPEN: [Risk_Committee, Admin]
+```
+
+Restart the API. A CISO who tries to close a risk is now refused, and the gate
+panel and the Settings page both say the committee decides. Every other gate keeps
+the roles the file gives it.
+
+What changing the roles does not change:
+
+- **What the gate checks.** Closure still needs a rationale, a recorded treatment
+  decision, and exposure within appetite (GATE_CLOSURE.3). Roles decide who may ask;
+  the gate decides whether the answer is yes.
+- **Acts that belong to a named person.** The risk's own owner confirms its readout,
+  an approver records their own approval, and an acceptance needs the seniority set
+  under `acceptance`, whatever the transition roles say.
+- **Transitions the platform makes.** An exception expiring on its date is not in
+  the file and cannot be given to a person.
+
+A gate left out of `transitions` keeps its default. A gate cannot be listed with no
+roles, because nobody could then make that decision; delete the line instead.
 
 ---
 
@@ -163,6 +202,9 @@ It will refuse to start if, among other things:
 - `annual_audit_frameworks` names a framework absent from `compliance_frameworks`
 - `ownership_by_severity` names a seniority absent from the ladder
 - `CISO` is missing or ranked below another role
+- `transitions` names a lifecycle or a gate that does not exist (the message lists
+  the ones that do), a role not in `roles.definitions`, a gate with no roles, or a
+  transition only the platform makes
 
 Each failure names the exact key and explains what is wrong.
 
@@ -181,15 +223,22 @@ changes actually take effect.
 |---|---|
 | Appetite thresholds, SLAs, windows | `config/governance.yml` |
 | Taxonomy: families, tiers, sources, frameworks, roles | `config/governance.yml` |
-| Which roles may fire which transition | `modules/<domain>/machine.py` |
+| Which roles may fire which transition | `config/governance.yml` (`transitions`) |
 | A new precondition on an existing gate | `modules/<domain>/machine.py` |
 | A new invariant | `modules/<domain>/invariants.py` |
 | A new cascade | `modules/cascades.py` |
 | A new domain module | `models · machine · invariants · service · router` |
 
-The dividing line is deliberate. Thresholds and taxonomy are one organisation's
-expression of the framework, so they are data. Which rule guards which gate is
-the framework itself, so it is code that can be reviewed, diffed and tested.
+The dividing line is deliberate. Thresholds, taxonomy and who decides what are
+one organisation's expression of the framework, so they are data. Which rule
+guards which gate is the framework itself, so it is code that can be reviewed,
+diffed and tested.
+
+Who decides was code until December 2026, on the argument that separation of
+duties should be reviewed beside the gate it guards. In practice it is the most
+organisation-specific setting there is, and a file under version control is
+reviewed too. What stays in code is what the gate checks: an organisation can
+change who closes a risk, but not that a risk above appetite is not closed.
 
 That has a consequence worth stating plainly: the rows below the first two are
 not configuration changes but framework changes wearing different clothes. A new
