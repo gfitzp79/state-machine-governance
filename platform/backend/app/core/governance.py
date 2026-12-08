@@ -357,6 +357,25 @@ class GovernanceConfig:
         return {str(r["id"]): int(r["level"]) for r in self.role_definitions}
 
     @property
+    def role_presets(self) -> list[dict[str, Any]]:
+        """Starting points for the New user form, with "*" expanded to every
+        role. Optional: an installation without them gets a plain role list."""
+        raw = (self.raw.get("roles") or {}).get("presets") or []
+        if not isinstance(raw, list):
+            return []
+        presets = []
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            roles = entry.get("roles")
+            presets.append({
+                "id": str(entry.get("id")),
+                "description": str(entry.get("description") or ""),
+                "roles": list(self.roles) if roles == "*" else [str(r) for r in (roles or [])],
+            })
+        return presets
+
+    @property
     def seniority_ladder(self) -> tuple[str, ...]:
         return tuple(str(s) for s in _require(self.raw, "roles.seniority_ladder"))
 
@@ -722,6 +741,33 @@ class GovernanceConfig:
                     if role not in self.roles:
                         errors.append(where + " names " + str(role) + ", which is not in roles.definitions")
 
+        # Presets only fill in a form, but one naming a role that does not
+        # exist would offer a choice the server then refuses.
+        raw_presets = (self.raw.get("roles") or {}).get("presets")
+        if raw_presets is not None and not isinstance(raw_presets, list):
+            errors.append("roles.presets must be a list")
+        for i, entry in enumerate(raw_presets if isinstance(raw_presets, list) else []):
+            where = "roles.presets[" + str(i) + "]"
+            if not isinstance(entry, dict) or not entry.get("id"):
+                errors.append(where + " needs an id")
+                continue
+            where = "roles.presets." + str(entry["id"])
+            unknown_keys = set(entry) - {"id", "description", "roles"}
+            if unknown_keys:
+                errors.append(where + " has unknown keys: " + ", ".join(sorted(unknown_keys)))
+            roles = entry.get("roles")
+            if roles == "*":
+                continue
+            if not isinstance(roles, list) or not roles:
+                errors.append(where + ' must list at least one role, or "*" for every role')
+                continue
+            for role in roles:
+                if role not in self.roles:
+                    errors.append(where + " names " + str(role) + ", which is not in roles.definitions")
+        ids = [str(e.get("id")) for e in raw_presets if isinstance(e, dict)] if isinstance(raw_presets, list) else []
+        for dup in sorted({i for i in ids if ids.count(i) > 1}):
+            errors.append("roles.presets names " + dup + " more than once")
+
         # Roles the platform itself depends on.
         for essential in ("Admin", "CISO"):
             if essential not in self.roles:
@@ -906,6 +952,7 @@ class GovernanceConfig:
             "roles": {
                 "definitions": self.role_definitions,
                 "levels": self.role_levels,
+                "presets": self.role_presets,
                 "seniority_ladder": list(self.seniority_ladder),
                 "ownership_by_severity": self.ownership_by_severity,
             },

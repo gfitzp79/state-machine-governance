@@ -233,10 +233,73 @@ export default function Layout() {
 
         <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-[1400px]">
+            {config?.demo && (user?.roles ?? []).some((r) => MANAGER_ROLES.includes(r)) && <GoLive />}
             <Outlet />
           </div>
         </main>
       </div>
+    </div>
+  )
+}
+
+/** The demo accounts own the demo records, so they cannot be deleted (USR-5)
+ *  or deactivated while named on them (USR-3). Starting your own installation
+ *  is a fresh database without the demo data, which this explains to the
+ *  people who could do it. Shown only where the demo data was seeded. */
+function GoLive() {
+  const [hidden, setHidden] = useState(() => {
+    try {
+      return localStorage.getItem('smg-golive-hidden') === '1'
+    } catch {
+      return false
+    }
+  })
+  const [open, setOpen] = useState(false)
+  if (hidden) return null
+  return (
+    <div id="go-live" className="mb-6 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-100">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="min-w-0 flex-1">
+          <span className="font-semibold">This is the demo dataset.</span> Its people own its records, so they can't
+          be removed one by one. To use the platform for real, start a fresh installation without it.
+        </p>
+        <button className="btn-ghost btn-sm" onClick={() => setOpen((o) => !o)}>
+          {open ? 'Hide steps' : 'How to go live'}
+        </button>
+        <button
+          className="btn-ghost btn-sm"
+          onClick={() => {
+            try {
+              localStorage.setItem('smg-golive-hidden', '1')
+            } catch {
+              /* ignore */
+            }
+            setHidden(true)
+          }}
+        >
+          Dismiss
+        </button>
+      </div>
+      {open && (
+        <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-xs leading-relaxed">
+          <li>
+            In <span className="mono">platform/.env</span>, set <span className="mono">SEED_DEMO_DATA=false</span>,{' '}
+            <span className="mono">ENVIRONMENT=production</span> and a new <span className="mono">JWT_SECRET</span>{' '}
+            (<span className="mono">openssl rand -hex 32</span>).
+          </li>
+          <li>
+            Set <span className="mono">BOOTSTRAP_ADMIN_EMAIL</span> and{' '}
+            <span className="mono">BOOTSTRAP_ADMIN_PASSWORD</span>: your own first account, created on an empty
+            database. Or set up single sign-on (<span className="mono">OIDC_*</span>, see the README) and use your
+            identity provider's email.
+          </li>
+          <li>
+            Run <span className="mono">docker compose down -v</span> then <span className="mono">docker compose up -d</span>.
+            The <span className="mono">-v</span> deletes the database, including anything entered here.
+          </li>
+          <li>Sign in as that account, then add your team under Users and roles. A preset fills in each person's roles.</li>
+        </ol>
+      )}
     </div>
   )
 }

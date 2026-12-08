@@ -339,10 +339,14 @@ def main() -> int:
     check("public config responds anonymously", status == 200, status)
     check("it carries the organisation name", bool(public.get("organisation", {}).get("name")))
     check(
-        "it carries nothing else but whether this is a demo installation",
-        set(public.keys()) == {"organisation", "demo"} and public["demo"] is True,
+        "it carries nothing else but whether this is a demo installation, and the ways to sign in",
+        set(public.keys()) == {"organisation", "demo", "sign_in"} and public["demo"] is True,
         sorted(public.keys()),
     )
+    # The sign-in page must know whether to show a password form and a
+    # single sign-on button. Nothing about the provider beyond its label.
+    check("the ways to sign in say only whether passwords work and what single sign-on is called",
+          public.get("sign_in") == {"password": True, "sso": None}, public.get("sign_in"))
 
     # The operating model is not public: it describes the separation of duties.
     status, _ = call("GET", "/config/governance")
@@ -1831,6 +1835,7 @@ def main() -> int:
     # written down: adding a route here is what a reviewer is asked to agree to.
     expected_open = {
         ("POST", "/api/auth/login"),
+        ("POST", "/api/auth/oidc/session"),
         ("POST", "/api/auth/password"),
         ("POST", "/api/notifications/{notification_id}/read"),
         ("POST", "/api/risks"),

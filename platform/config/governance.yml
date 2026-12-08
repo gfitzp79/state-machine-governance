@@ -418,7 +418,6 @@ roles:
     - { id: AppSec_Engineer,      level: 2, description: "Application security engineering" }
     - { id: Risk_Analyst,         level: 3, description: "Assessment, scoring, validation, SLA tracking" }
     - { id: GRC_Engineer,         level: 3, description: "Treatment feasibility, tooling, specification" }
-    - { id: Security_SME,         level: 3, description: "Threat landscape and architecture advisory" }
     - { id: System_Owner,         level: 3, description: "Accountable for a system or service" }
     - { id: Policy_Owner,         level: 3, description: "Owns policy content and review cycle" }
     - { id: AppSec_Lead,          level: 4, description: "Application security leadership and sign-off" }
@@ -426,6 +425,30 @@ roles:
     - { id: Risk_Stakeholder,     level: 5, description: "Senior oversight and escalation" }
     - { id: CISO,                 level: 6, description: "Policy approval and governance authority" }
     - { id: Admin,                level: 7, description: "Platform administration" }
+
+  # Starting points for the New user form. A small team has fewer people than
+  # roles, so one person usually holds several; a preset ticks a set of them in
+  # one go, and they can still be changed one by one. "*" means every role.
+  # Presets only fill in the form: what a role may do is decided above and in
+  # the permissions and transitions sections below.
+  # [CUSTOMISE]
+  presets:
+    - id: Everything
+      description: "One person runs the whole programme, administration included"
+      roles: "*"
+    - id: GRC_Lead
+      description: "Does the day-to-day work on risks, controls, treatments, policies and threat models; leaves the decisions to an approver"
+      roles: [Risk_Analyst, GRC_Engineer, Control_Analyst, Control_Owner, Control_Operator,
+              Risk_Treatment_Owner, Policy_Owner, System_Owner, AppSec_Engineer]
+    - id: Approver
+      description: "Makes the decisions: accepts risks, approves policies and treatments, signs off threat models"
+      roles: [CISO, Risk_Owner, Risk_Stakeholder, AppSec_Lead]
+    - id: Contributor
+      description: "Owns and runs controls, systems and the treatment work assigned to them"
+      roles: [Control_Owner, Control_Operator, Risk_Treatment_Owner, System_Owner]
+    - id: Read_only
+      description: "Sees everything, changes nothing"
+      roles: [Auditor]
 
   # Organisational seniority, ordered lowest to highest. Distinct from functional
   # role: it drives the ownership-by-severity matrix below.

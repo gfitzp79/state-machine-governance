@@ -42,6 +42,7 @@ the setting means, so you can read the rule before you change the number.
 | `threat.*` | Local acceptance window and promotion threshold | §19.3 |
 | `roles.definitions` | Your roles and their seniority ordering | §2.1 |
 | `roles.ownership_by_severity` | Minimum seniority to own a risk at each rating | §2.3 |
+| `roles.presets` | One-click starting points for the New user form | §2.6 |
 | `permissions.edit` | Which roles may change each kind of record | §2.5 (PERM-1) |
 | `transitions` | Which roles may fire each lifecycle gate | §2.5 (PERM-8) |
 | `escalation.*` | Escalation and re-alignment windows | §6, §14 |
@@ -144,6 +145,33 @@ Two constraints the loader enforces:
 - `CISO` must hold the highest level of any non-Admin role, because PINV-5
   requires policy approval at CISO or above.
 
+Removing a role is safe too. Anyone who held it keeps it on their account, where
+it grants nothing; the Users page shows it struck through, to be unticked. The
+loader refuses to start if a gate, an edit permission or a preset still names it.
+
+## Worked example: presets for a small team
+
+A small team has fewer people than roles, so one person usually holds several.
+Presets fill in the New user form in one click; each role can still be changed
+afterwards. They grant nothing themselves.
+
+```yaml
+roles:
+  presets:
+    - id: Everything
+      description: "One person runs the whole programme"
+      roles: "*"                      # every role
+    - id: Approver
+      description: "Makes the decisions"
+      roles: [CISO, Risk_Owner, Risk_Stakeholder, AppSec_Lead]
+```
+
+The shipped file has five: Everything, GRC lead, Approver, Contributor and
+Read-only. Even with every role, one person cannot fill every seat on the same
+risk: the separation rules (SEP-1, SEP-2) keep its owner, stakeholder and
+treatment owner apart, so a team of one still needs a second person for those
+decisions.
+
 ---
 
 ## Worked example: a risk committee closes risks
@@ -205,6 +233,8 @@ It will refuse to start if, among other things:
 - `transitions` names a lifecycle or a gate that does not exist (the message lists
   the ones that do), a role not in `roles.definitions`, a gate with no roles, or a
   transition only the platform makes
+- a preset names a role that does not exist, has no roles, or shares its name with
+  another
 
 Each failure names the exact key and explains what is wrong.
 

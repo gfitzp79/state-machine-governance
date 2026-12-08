@@ -139,7 +139,7 @@ def seed(session: Session) -> None:
     )
     appsec = _user(
         session, "appsec@example.com", "Ines Ferreira", "Application Security Lead", "Manager",
-        ["AppSec_Lead", "Security_SME"],
+        ["AppSec_Lead"],
     )
     system_owner = _user(
         session, "sysowner@example.com", "Dmitri Sokolov", "Director of Payments Engineering",

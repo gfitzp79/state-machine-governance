@@ -48,6 +48,35 @@ class Settings(BaseSettings):
     login_max_failures: int = 5
     login_lock_minutes: int = 15
 
+    # Where people reach the platform, as their browser sees it. Single sign-on
+    # sends the identity provider back to PUBLIC_URL/api/auth/oidc/callback.
+    public_url: str = "http://localhost:8080"
+
+    # Single sign-on through any OpenID Connect provider (USR-11): Okta, Entra
+    # ID, Google, Keycloak, ADFS. Off until OIDC_ISSUER is set.
+    oidc_issuer: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
+    # What the sign-in button says: "Sign in with <name>".
+    oidc_name: str = "single sign-on"
+    oidc_scopes: str = "openid email profile"
+    # The ID token claim that carries the email address. Entra ID often has
+    # none, in which case preferred_username or upn is used.
+    oidc_email_claim: str = "email"
+    # A first sign-in from one of these domains creates a read-only account.
+    # Empty: only people an administrator has already added may sign in.
+    oidc_allowed_domains: str = ""
+    # Turn off to make single sign-on the only way in.
+    password_sign_in: bool = True
+
+    @property
+    def oidc_enabled(self) -> bool:
+        return bool(self.oidc_issuer.strip())
+
+    @property
+    def oidc_allowed_domain_list(self) -> list[str]:
+        return [d.strip().lower().lstrip("@") for d in self.oidc_allowed_domains.split(",") if d.strip()]
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
@@ -88,6 +117,24 @@ class Settings(BaseSettings):
                 "CORS_ORIGINS contains a wildcard. Name the origins the UI is "
                 "actually served from."
             )
+
+        # Single sign-on settings that cannot work are refused in every
+        # environment: there is no useful development version of a broken one.
+        broken: list[str] = []
+        if self.oidc_enabled:
+            if not self.oidc_client_id.strip() or not self.oidc_client_secret.strip():
+                broken.append("OIDC_ISSUER is set, so OIDC_CLIENT_ID and OIDC_CLIENT_SECRET are needed too.")
+            if not self.oidc_issuer.startswith("https://") and not self.is_development:
+                broken.append("OIDC_ISSUER must be an https:// address outside development.")
+            if not self.public_url.startswith(("http://", "https://")):
+                broken.append("PUBLIC_URL must be the address people open, e.g. https://grc.example.org")
+        if not self.password_sign_in and not self.oidc_enabled:
+            broken.append(
+                "PASSWORD_SIGN_IN is false but single sign-on is not configured, so nobody could sign in. "
+                "Set OIDC_ISSUER, or turn password sign-in back on."
+            )
+        if broken:
+            raise ValueError("refusing to start:\n  - " + "\n  - ".join(broken))
 
         if not problems:
             return self

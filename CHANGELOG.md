@@ -13,6 +13,41 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added: single sign-on through Okta, Entra ID or any OIDC provider (USR-11)
+
+A handful of `OIDC_*` settings in `.env` put a "Sign in with …" button on the
+sign-in page. It works with Okta, Microsoft Entra ID, Google Workspace, Keycloak
+and ADFS, which covers on-premises Active Directory.
+
+- The provider proves who someone is. What they may do is still decided under
+  Users and roles: a sign-in is matched to an account by verified email, and
+  roles never come from the provider's groups.
+- Someone without an account is refused. The exception is a domain listed in
+  `OIDC_ALLOWED_DOMAINS`, where the first sign-in creates a read-only account.
+- People added for single sign-on need no password. `PASSWORD_SIGN_IN=false`
+  makes it the only way in, and the API refuses that setting unless a provider
+  is configured.
+- The flow is the authorisation-code flow with PKCE, on the server. The ID token
+  is checked against the provider's published keys, issuer, audience, expiry and
+  nonce. The session reaches the browser through a one-use HttpOnly cookie,
+  never a URL.
+- `sso_test.py` (30 tests) runs the whole flow against a stand-in provider in
+  CI. It includes a forged nonce, another app's token, a foreign key, a token
+  signed with the client secret, an unverified email and a swapped state.
+
+### Added: role presets, and a way out of the demo data
+
+- **Presets** in `roles.presets` fill in the New user form in one click:
+  Everything, GRC lead, Approver, Contributor and Read-only. They are validated
+  at start-up and grant nothing themselves.
+- **Security_SME is gone from the shipped roles.** No gate, edit right or code
+  used it. A role removed from the configuration stays on accounts that held it,
+  grants nothing, and no longer blocks editing those accounts.
+- **Going live.** The demo users own the demo records, so they cannot be
+  removed one by one. While demo data is loaded, Admins and CISOs see a banner
+  with the steps to start a fresh installation, and the README's "Going live"
+  section replaces "Going to production".
+
 ### Added: who makes each lifecycle decision is configurable (PERM-8)
 
 Every gate's roles were written into its definition, so an organisation whose

@@ -1,7 +1,7 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { ArrowRight } from 'lucide-react'
-import { ApiError, getToken, login } from '../lib/api'
+import { useEffect, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { ArrowRight, KeyRound } from 'lucide-react'
+import { ApiError, collectSsoSession, getToken, login } from '../lib/api'
 import { orgInitials, useConfig } from '../lib/config'
 import { Field, Spinner } from '../components/ui'
 
@@ -22,8 +22,26 @@ export default function Login() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [params] = useSearchParams()
+  const sso = params.get('sso')
+  const signIn = config?.sign_in
 
-  if (getToken()) {
+  // Back from the identity provider: either a session to collect, or the
+  // reason it ended.
+  useEffect(() => {
+    if (sso === '1') {
+      setBusy(true)
+      collectSsoSession()
+        .then(() => navigate('/', { replace: true }))
+        .catch((err) => setError(err instanceof ApiError ? err.message : 'Sign-in failed'))
+        .finally(() => setBusy(false))
+    } else if (sso === 'error') {
+      setError(params.get('message') || 'Single sign-on failed')
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sso])
+
+  if (getToken() && sso !== '1') {
     navigate('/', { replace: true })
   }
 
@@ -64,7 +82,29 @@ export default function Login() {
             Your roles determine which lifecycle transitions you can fire.
           </p>
 
-          <form onSubmit={submit} className="mt-6 space-y-4">
+          {signIn?.sso && (
+            <a id="sso-sign-in" href="/api/auth/oidc/start" className="btn-primary mt-6 w-full justify-center">
+              <KeyRound className="h-4 w-4" />
+              Sign in with {signIn.sso.name}
+            </a>
+          )}
+
+          {signIn?.sso && signIn.password !== false && (
+            <div className="mt-6 flex items-center gap-3 text-xs text-ink-faint">
+              <span className="h-px flex-1 bg-current opacity-30" />
+              or with a password
+              <span className="h-px flex-1 bg-current opacity-30" />
+            </div>
+          )}
+
+          {signIn?.password === false && error && (
+            <p className="mt-4 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
+              {error}
+            </p>
+          )}
+
+          {signIn?.password !== false && (
+          <form onSubmit={submit} className={signIn?.sso ? 'mt-4 space-y-4' : 'mt-6 space-y-4'}>
             <Field label="Email">
               <input
                 className="field"
@@ -97,6 +137,7 @@ export default function Login() {
               Sign in
             </button>
           </form>
+          )}
 
           {/* Only where the demo data was seeded. This panel, and a filled-in
               password, used to ship in every build, production included. */}

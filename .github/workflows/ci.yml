@@ -97,6 +97,16 @@ jobs:
           docker compose up -d --wait
           python3 e2e/scenarios/scenarios.py | tail -n 25
 
+      - name: Single sign-on, against a stand-in provider
+        run: |
+          # sso_test.py runs its own OIDC provider inside the api container, so
+          # the API is restarted pointing at it, with passwords switched off.
+          set -o pipefail
+          export OIDC_CLIENT_SECRET="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          OIDC_ISSUER=http://127.0.0.1:9123 OIDC_CLIENT_ID=smg-test OIDC_NAME="Test IdP" OIDC_ALLOWED_DOMAINS=partner.test PASSWORD_SIGN_IN=false PUBLIC_URL=http://localhost:8000 docker compose up -d --wait api
+          docker compose exec -T -e OIDC_CLIENT_SECRET -e OIDC_CLIENT_ID=smg-test api python sso_test.py | tee /tmp/sso_test.log
+          docker compose up -d --wait api
+
       - name: The UI is served
         run: |
           code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/)
@@ -206,6 +216,7 @@ jobs:
               "config_test.py": "/tmp/config_test.log",
               "smoke_test.py": "/tmp/smoke_test.log",
               "upgrade_test.py": "/tmp/upgrade_test.log",
+              "sso_test.py": "/tmp/sso_test.log",
           }
           totals = {}
           for script, log in suites.items():
