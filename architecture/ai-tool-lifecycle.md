@@ -3,7 +3,7 @@
 **Document type:** Architecture  
 **Status:** Specification  
 **Depends on:** `architecture/architecture-deployment-saas.md`, `architecture/architecture-deployment-self-hosted.md`, `architecture/shared-responsibility.md`  
-**Referenced by:** `architecture/reference-architecture.md`, `APPENDIX.md`
+**Referenced by:** `architecture/reference-architecture.md`, `appendix.md`
 
 ---
 

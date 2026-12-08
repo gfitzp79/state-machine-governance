@@ -13,6 +13,28 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed: the framework import tool could not run
+
+`tools/import_framework.py` stopped on a model registration error before reading
+its input, and its instructions ran it from a path the `api` image does not
+contain. It now registers every model, and the instructions copy it into the
+container first.
+
+### Changed: documentation made ready for publication
+
+- The root README leads with what the platform does and how to run it, and the
+  employer disclaimer moves to the foot of the page. Agent identity, the DORA
+  third-party register and NIST SP 800-207 are marked as specified, not built.
+- Corrected figures that had fallen behind the code: ten state machines and 65
+  invariants in the platform README, 50 tables across eight domains in the data
+  model, and the DORA article for incident management (Article 17).
+- The authentication sections of the reference and self-hosted architecture
+  documents describe single sign-on as built, with roles assigned in the
+  platform (USR-11), and name the settings that exist.
+- Added a code of conduct, issue templates for platform bugs and framework
+  change proposals, and a citation file. Removed a duplicate copy of the AI
+  tool lifecycle model from the repository root.
+
 ### Added: Low, Medium and High complexity profiles (codified-rules §25)
 
 The full model assumes a risk committee and separate security teams. A team of
@@ -105,7 +127,7 @@ recommends, and a gate left out keeps its default.
   `GATE_REQUIREMENT_RESCOPED`. It shared a name with first scoping a
   requirement in, which an assessor does, while reversing needs an approver,
   and one name cannot carry two sets of roles.
-- 15 new configuration tests and 5 new smoke tests (48 and 364 in total).
+- 15 new configuration tests and 5 new smoke tests.
 
 ### Security: refusal is now the default (PERM-6), and five record types are protected
 

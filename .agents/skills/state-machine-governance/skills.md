@@ -1,6 +1,6 @@
 ---
 name: state-machine-governance
-description: "Maintains and extends a markdown-based GRC reference architecture repository. Use this skill when adding a new governance domain (e.g., threat management, vulnerability management, resilience), adding or modifying invariants, extending state machine lifecycles, updating data model tables, or reviewing cross-document consistency across specification, architecture, and methodology documents. This repo contains no source code: all outputs are markdown specification documents. Do NOT use for source code generation, deployment configuration, or any task unrelated to GRC specification authoring."
+description: "Maintains and extends a markdown-based GRC reference architecture repository. Use this skill when adding a new governance domain (e.g., threat management, vulnerability management, resilience), adding or modifying invariants, extending state machine lifecycles, updating data model tables, or reviewing cross-document consistency across specification, architecture, and methodology documents. The framework documents at the repository root are markdown specifications; the reference implementation in platform/ is out of scope for this skill. Do NOT use for source code generation, deployment configuration, or any task unrelated to GRC specification authoring."
 license: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
 ---
 
@@ -58,15 +58,15 @@ What are you doing?
 │
 ├── Adding or modifying a table or column
 │   Read:  @architecture/data-model.md §[domain section]
-│           @architecture/data-model.md §9 (FK map)
-│           @architecture/data-model.md §10 (constraint summary)
+│           @architecture/data-model.md §10 (FK map)
+│           @architecture/data-model.md §11 (constraint summary)
 │   Touch: data-model.md (table + FK map + constraint summary)
 │           → reference-architecture.md (if top-level entity)
 │
 ├── Adding a cascade rule
 │   Read:  @specification/codified-rules.md (cascade trigger format)
-│           @specification/state-transitions.md §7 (Cross-Lifecycle Cascade Rules)
-│   Touch: codified-rules.md → state-transitions.md §7
+│           @specification/state-transitions.md §10 (Cross-Lifecycle Cascade Rules)
+│   Touch: codified-rules.md → state-transitions.md §10
 │
 ├── Cross-document consistency review
 │   Read:  All documents in scope for the review
@@ -110,8 +110,8 @@ When adding or modifying a lifecycle:
 When adding or modifying tables:
 
 1. Follow the existing table format exactly: column name, type, nullable (YES/NO), default, notes.
-2. Every new FK relationship must be added to §9 (Foreign Key Relationship Map).
-3. Every new schema-level constraint (CHECK, NOT NULL, UNIQUE) must be added to §10 (Schema-Level Constraint Summary).
+2. Every new FK relationship must be added to §10 (Foreign Key Relationship Map).
+3. Every new schema-level constraint (CHECK, NOT NULL, UNIQUE) must be added to §11 (Schema-Level Constraint Summary).
 4. Human-readable ID columns (e.g., `risk_id TEXT`, `tm_id TEXT`) follow the existing naming pattern for the domain.
 5. All timestamps use `timestamptz` with `now()` default. No `datetime` or bare `timestamp`.
 6. UUIDs use `gen_random_uuid()` as default for PKs.

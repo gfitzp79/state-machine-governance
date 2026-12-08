@@ -2,7 +2,7 @@
 
 **Version:** 1.6 | **License:** CC BY 4.0
 **Source:** Derived from [Codified Rules Specification](../specification/codified-rules.md) and validated against the [reference implementation](../platform).
-**Purpose:** Complete relational schema for the governance platform. 49 tables across 8 domains. All FK relationships, named constraints, and schema-level invariant enforcement documented. Designed for implementation teams to reproduce the data layer with full traceability to the specification.
+**Purpose:** Complete relational schema for the governance platform. 50 tables across 8 domains. All FK relationships, named constraints, and schema-level invariant enforcement documented. Designed for implementation teams to reproduce the data layer with full traceability to the specification.
 
 > **Design principle:** The schema is the first line of enforcement. Every NOT NULL, CHECK, UNIQUE, and FK constraint exists because a codified rule requires it. If a constraint is absent, the rule is not enforced at the data layer and must be enforced at the service layer. See [Invariants Catalogue](../specification/invariants-catalogue.md) for the complete enforcement mapping.
 
@@ -44,7 +44,7 @@
 
 | Domain | Tables | Purpose |
 |---|---|---|
-| Platform and Identity | 7 | User profiles, roles, groups, audit logging, notifications, OIDC role mapping |
+| Platform and Identity | 8 | User profiles, roles, groups, audit logging, notifications, OIDC role mapping, the complexity profile |
 | Risk Management | 8 | Risk register, 7-phase lifecycle, phase history, comments, attachments, reviews, control links, treatment links, policy links |
 | Control Management | 5 | Three-level control hierarchy (objective, activity, deployment), immutable test history, asset register |
 | Treatment Management | 3 | Treatment plans, approval workflows, progress check-ins |
@@ -52,9 +52,9 @@
 | Vendor and Third-Party Risk | 8 | Vendor register, engagements (assessment lifecycle), inherent risk assessments, due diligence artefacts, findings, approval decisions, offboarding, analyst tasks |
 | Compliance and Assurance | 4 | Framework register, requirement catalogue, Statement of Applicability positions, control-to-requirement coverage assertions |
 | Threat Management | 7 | Threat models, components (DFD items with classification and trust zone), STRIDE threat scenarios, mitigation links to deployed controls, scenario comments, append-only evidence, risk register links |
-| **Total** | **49** | |
+| **Total** | **50** | |
 
-> **Scope note.** This is the framework's reference data model. The [reference implementation](../platform) builds 34 of these tables: it covers identity, risk, control, treatment, policy and threat management, and does not yet implement the vendor and third-party risk domain, the policy AI assessment tables, or the group and OIDC role-mapping tables. Where the two differ, this document describes the target and the platform's own schema is the subset currently enforced.
+> **Scope note.** This is the framework's reference data model. The [reference implementation](../platform) covers identity, risk, control, treatment, policy, threat management and compliance, and does not yet implement the vendor and third-party risk domain, the policy AI assessment tables, or the group and OIDC role-mapping tables. Where the two differ, this document describes the target and the platform's own schema is the subset currently enforced.
 
 ### Entity Relationship Summary
 
@@ -210,6 +210,20 @@ User-facing notification queue. Driven by cascade events, SLA breaches, and work
 | body | text | YES | | |
 | is_read | boolean | NO | false | |
 | created_at | timestamptz | NO | now() | |
+
+### engine_profile
+
+The complexity profile in force (codified-rules §25). One row. Written only by an Admin through the Settings page, and audited as PROFILE_CHANGED.
+
+| Column | Type | Nullable | Default | Notes |
+|---|---|---|---|---|
+| id | integer | NO | 1 | PK. `CHECK (id = 1)`: there is one profile |
+| profile | text | NO | | Low, Medium or High |
+| overrides | jsonb | NO | '{}' | Items switched on or off on top of the preset, by section |
+| relaxed_rules | text[] | NO | '{}' | Rule ids the profile switches off, resolved on write so database triggers can read them (PRF-6) |
+| version | integer | NO | 1 | Increases on every change; each process reloads the profile when it moves |
+| updated_by | uuid | YES | | FK to users, SET NULL |
+| updated_at | timestamptz | NO | now() | |
 
 ---
 

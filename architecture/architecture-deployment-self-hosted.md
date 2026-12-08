@@ -91,10 +91,10 @@ The application is designed to minimise production code changes. A local prototy
 | 1. Containerise | Add Dockerfile for backend (FastAPI + uvicorn) and frontend (React + Nginx). Create docker-compose.yml for local dev with PostgreSQL. | Low | Test full lifecycle locally against PostgreSQL before cloud deployment. |
 | 2. Database | Replace local DB with managed PostgreSQL via `DATABASE_URL` env var. Run full migration. Seed with initial roles and test data. | Low | Validate all constraints, generated columns, and RLS policies work on PostgreSQL. |
 | 3. File storage | Replace local `/uploads` with S3-compatible presigned URL upload and download. Update attachment endpoints. | Medium | Configure bucket policies, encryption-at-rest, and access logging. |
-| 4. Secrets | Move all secrets to managed secrets service (DB URL, SECRET_KEY, OIDC vars). Inject into container task definition. | Low | No secrets in code, environment files, or container images. |
+| 4. Secrets | Move all secrets to managed secrets service (`DATABASE_URL`, `JWT_SECRET`, `OIDC_CLIENT_SECRET`). Inject into container task definition. | Low | No secrets in code, environment files, or container images. |
 | 5. Infrastructure | Push Docker images to container registry. Create cluster and task definitions. Configure load balancer with HTTPS listener. Set DNS. | Medium | Use IaC (Terraform/CDK). No manual console provisioning. |
-| 6. Auth | Set `AUTH_PROVIDER=oidc` in secrets. Configure OIDC app in identity provider. Map group claims to platform role groups. Implement `OIDCProvider.validate_token()`. | Medium | Test role sync with at least 3 different role groups before go-live. |
-| 7. CORS | Update `ALLOWED_ORIGINS` to production domain. Set `COOKIE_SECURE=true`. Verify cross-origin behaviour. | Low | Test from a different origin to confirm CORS is enforced. |
+| 6. Auth | Register the platform with your identity provider and set `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` and `PUBLIC_URL`. Add people and their roles under Users and roles; roles are not taken from group claims (USR-11). | Low | Sign in as one person per role before go-live, then set `PASSWORD_SIGN_IN=false`. See the platform README on single sign-on. |
+| 7. CORS | Set `CORS_ORIGINS` to the production domain if anything calls the API from another origin; the bundled UI goes through the nginx proxy on the same origin. Terminate TLS in front of nginx. | Low | Test from a different origin to confirm CORS is enforced. |
 
 ---
 

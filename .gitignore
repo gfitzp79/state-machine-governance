@@ -30,6 +30,11 @@ Desktop.ini
 .vscode/
 *.swp
 
+# Local working files that are never published
+handover/
+.claude/
+.ruff_cache/
+
 # Governance data
 #
 # Nothing the platform writes reaches the working tree: the database is a Docker

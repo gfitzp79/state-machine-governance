@@ -1,0 +1,37 @@
+name: Framework change proposal
+description: A rule in the specification is wrong, unenforceable, or disagrees with another document or a public standard.
+labels: ["framework"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is step 1 of how a framework improvement lands: see "How a framework improvement lands" in CONTRIBUTING.md.
+  - type: input
+    id: rule
+    attributes:
+      label: Rule or section
+      description: e.g. TINV-4, or codified-rules §19.3
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of change
+      options:
+        - Correction (documents disagree with each other or with a public standard)
+        - Extension (adds a rule without changing an existing one)
+        - Change of meaning (an existing rule would say something different)
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong
+      description: What the rule says, and what you found that shows it is wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What it should say
+      description: Optional at this stage. The shape is agreed before the wording.

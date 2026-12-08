@@ -1,7 +1,7 @@
 # Platform Prompt Library
 
 **Version:** 1.0 | **License:** CC BY 4.0
-**Source:** Derived from patterns proven in a production GRC platform build on an agentic SaaS deployment path (Lovable + Supabase).
+**Source:** Derived from patterns proven in the author's own GRC platform build on an agentic SaaS deployment path (Lovable + Supabase).
 **Purpose:** A reference library of copy-paste-ready prompt patterns for building governance platform modules. Each pattern is derived from a working implementation, not a hypothetical. Adapt the bracketed values to your entity, schema, and role model.
 
 > **Companion to:** [Prompt Cycle](./prompt-cycle.md) (architectural guidance) and [Context Management](./context-management.md) (session discipline). This document is the implementation layer: what to type. Those documents explain when, why, and in what order.
@@ -407,4 +407,4 @@ Consistent naming across the codebase reduces cognitive overhead for the agent a
 
 ---
 
-*This prompt library is derived from a production GRC platform build and released under CC BY 4.0. Adapt freely with attribution. For the architectural guidance that contextualises these patterns, see [Prompt Cycle](./prompt-cycle.md) and [Context Management](./context-management.md).*
+*This prompt library is derived from the author's own GRC platform build and released under CC BY 4.0. Adapt freely with attribution. For the architectural guidance that contextualises these patterns, see [Prompt Cycle](./prompt-cycle.md) and [Context Management](./context-management.md).*
