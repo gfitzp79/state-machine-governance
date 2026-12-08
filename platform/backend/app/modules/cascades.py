@@ -777,6 +777,10 @@ def _revoke_coverage_for_objective(event: CascadeEvent, objective, reason: str) 
         requirement = link.requirement
         if requirement is None or not link.satisfies:
             continue
+        # A retired framework's positions are history (ADO-4). They record
+        # what was claimed while it was in use, and stay as they were.
+        if requirement.framework.status == "Retired":
+            continue
         assessment = requirement.assessment
         if assessment is None or assessment.lifecycle_state != "Covered":
             continue

@@ -89,6 +89,22 @@ class ComplianceFramework(Base, UUIDPrimaryKey, Timestamped):
     adopted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     adopted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    # CFV-3. Draft: being written, requirements may change, cannot be adopted
+    # until it is published by adopting it. Published: frozen (AINV-7). Retired:
+    # kept for its history, read-only, never adopted again (ADO-4).
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="Published",
+                                        server_default="Published")
+    # Where it came from: a catalogue file in config/frameworks, which the
+    # loader keeps in step with the file, or the platform itself, which the
+    # loader never touches.
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="catalogue",
+                                        server_default="catalogue")
+    # CFV-4: the version this one replaces, whose links it carries across.
+    replaces_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("compliance_frameworks.id", ondelete="SET NULL")
+    )
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
     requirements: Mapped[list["ComplianceRequirement"]] = relationship(
         back_populates="framework", cascade="all, delete-orphan", lazy="selectin"
     )

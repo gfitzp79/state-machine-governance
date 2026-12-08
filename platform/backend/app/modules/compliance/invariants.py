@@ -81,13 +81,16 @@ def _framework_licence_respected(f: ComplianceFramework, _ctx) -> bool:
     """AINV-6.
 
     A framework the repository may not redistribute must not carry requirement
-    prose. Identifiers and the organisation's own imported text are fine: the
-    rule is about what ships in this tree, and an operator's licensed import
-    lives in their database, never in the catalogue file.
+    prose IN THE REPOSITORY. That is decided where a catalogue file is read:
+    the loader refuses one carrying text, before a row is written. Once in the
+    database, text on such a framework can only have come from the operator's
+    own licensed copy (LIC-4), which is exactly what the rule allows.
+
+    This used to test the database record for text, which refused the adoption
+    of a licensed framework the moment somebody did what the platform told them
+    to and imported its text. The record-level check holds by construction.
     """
-    if f.redistributable:
-        return True
-    return not f.carries_text
+    return True
 
 
 def _version_immutable(f: ComplianceFramework, ctx) -> bool:
@@ -97,11 +100,14 @@ def _version_immutable(f: ComplianceFramework, ctx) -> bool:
     in place would silently re-point every coverage assertion at a clause that
     may no longer mean the same thing, and the Statement of Applicability would
     still look complete. A new version is a new record.
+
+    A Draft (CFV-3) has never carried an assertion, so it is still being
+    written and its version can change with the rest of it.
     """
     proposed = ctx.payload.get("version") if hasattr(ctx, "payload") else None
     if proposed is None or proposed == f.version:
         return True
-    return f.requirement_count == 0
+    return f.status == "Draft" or f.requirement_count == 0
 
 
 def _assessment_on_adopted_framework(a: RequirementAssessment, _ctx) -> bool:

@@ -1594,6 +1594,10 @@ carries requirement text in the repository.
   ENFORCEMENT: refused at catalogue load, before a single row is written.
 ```
 
+AINV-6 is about the repository, so it is checked where the repository's files
+are read. Text the operator imported into the database under LIC-4 is the rule
+working as intended, and must not stop that framework being adopted.
+
 | Framework | Ships with text | Why |
 |---|---|---|
 | NIST CSF 2.0, SP 800-53, SP 800-171 | **Yes** | US federal government works, not subject to domestic copyright |
@@ -1622,6 +1626,33 @@ a clause that may no longer mean the same thing, and the Statement of
 Applicability would still look complete. A migration between versions is a
 governed exercise, not a field update.
 
+```
+RULE CFV-3: A framework made or imported in the platform starts as a DRAFT.
+            While it is a draft its details, version and requirements may
+            change, and no control may be linked to a requirement and no
+            position assessed. Adopting it PUBLISHES it, and from then on
+            CFV-2 applies: its requirements and version are frozen.
+RULE CFV-4: A change to a published framework is a NEW VERSION: a new draft
+            record holding a copy of its requirements, which names the
+            version it replaces. One draft successor at a time. Adopting the
+            new version, in one act:
+              - copies each control link on a ref present in both versions,
+                with a rationale naming where it came from
+              - moves every asset that declared the old version in scope to
+                the new one
+              - retires the old version (ADO-4)
+            Positions do NOT carry: every requirement of the new version
+            starts at Not_Assessed, because a clause that kept its number
+            may not mean the same thing.
+```
+
+A draft exists so that a framework can be built, or an import checked, before
+anything depends on it. Freezing on adoption is what keeps AINV-7 true: the
+moment a coverage assertion could point at a requirement, the requirement stops
+moving. Carrying links rather than positions is the line between work that
+survives a new version (which control addresses which clause) and judgements
+that must be made again (whether the clause is met).
+
 ### §21.4 Adoption
 
 ```
@@ -1631,8 +1662,24 @@ RULE ADO-2: Only an adopted framework carries assessed positions, and only
 RULE ADO-3: Un-adopting does not delete assessments. It means the organisation
             is no longer making those claims, so they stop being counted.
 
+RULE ADO-4: A framework is RETIRED, not deleted, while anything refers to
+            it: a link, an assessed position, an asset scope, an adoption or
+            publication in the audit trail, or a catalogue file (which would
+            load it again). One nothing refers to is deleted. An adopted
+            framework is dropped before it is retired. A retired framework
+            cannot be adopted or linked, takes no part in a cascade, stays
+            retired when the catalogue is reloaded, and may be restored
+            unless the version that replaced it is published.
+RULE ADO-5: compliance.adopt in governance.yml applies when a catalogue
+            framework is FIRST loaded. After that, adoption is a decision
+            recorded in the platform, and a restart does not undo it.
+
 INVARIANT AINV-8: Only an adopted framework carries an assessed position.
 ```
+
+Frameworks are managed by the roles that adopt them (GRC_Engineer, CISO,
+Admin). Creating, importing, editing a draft, starting a new version, retiring
+and restoring are each audited.
 
 ---
 
