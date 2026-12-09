@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from typing import Literal
+
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
@@ -12,6 +14,7 @@ from app.core import authz
 from app.core.governance import governance
 from app.core.security import CurrentUser, DbSession
 from app.modules.compliance.machine import APPROVER, ASSESSOR, REQUIREMENT_ASSESSMENT_MACHINE
+from app.modules.compliance.frameworks import MAX_IMPORT_BYTES, FrameworkManager
 from app.modules.compliance.service import ComplianceService
 
 router = APIRouter(prefix="/compliance", tags=["compliance"])
@@ -52,6 +55,97 @@ class ScopeBody(BaseModel):
     compliance_scopes: list[str]
 
 
+class FrameworkCreate(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    framework_id: str = Field(max_length=64)
+    name: str = Field(max_length=200)
+    version: str = Field(max_length=32)
+    authority: str | None = Field(default=None, max_length=200)
+    source_url: str | None = None
+
+
+class FrameworkImport(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    format: Literal["csv", "yaml"]
+    content: str = Field(max_length=MAX_IMPORT_BYTES)
+    # For a CSV, which carries only requirements. A YAML catalogue names its own.
+    framework_id: str | None = Field(default=None, max_length=64)
+    name: str | None = Field(default=None, max_length=200)
+    version: str | None = Field(default=None, max_length=32)
+    authority: str | None = Field(default=None, max_length=200)
+
+
+class FrameworkUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    name: str | None = Field(default=None, max_length=200)
+    version: str | None = Field(default=None, max_length=32)
+    authority: str | None = Field(default=None, max_length=200)
+    source_url: str | None = None
+    licence_note: str | None = None
+
+
+class RequirementCreate(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    ref: str = Field(max_length=64)
+    title: str
+    requirement_text: str | None = None
+    category: str | None = Field(default=None, max_length=200)
+
+
+class RequirementUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    ref: str | None = Field(default=None, max_length=64)
+    title: str | None = None
+    requirement_text: str | None = None
+    category: str | None = Field(default=None, max_length=200)
+
+
+class RequirementsImport(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    format: Literal["csv", "yaml"]
+    content: str = Field(max_length=MAX_IMPORT_BYTES)
+
+
+class NewVersion(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    framework_id: str = Field(max_length=64)
+    version: str = Field(max_length=32)
+    name: str | None = Field(default=None, max_length=200)
+
+
+MANAGING = authz.roles("managing frameworks", *APPROVER)
+
+
+def _manager(session: DbSession, user: CurrentUser) -> FrameworkManager:
+    return FrameworkManager(session, user.id, user.role_names)
+
+
+def _framework_dict(f, by_id: dict[str, str] | None = None) -> dict[str, Any]:
+    return {
+        "id": f.id,
+        "framework_id": f.framework_id,
+        "name": f.name,
+        "version": f.version,
+        "authority": f.authority,
+        "adopted": f.adopted,
+        "redistributable": f.redistributable,
+        "licence_note": f.licence_note,
+        "source_url": f.source_url,
+        "requirements": f.requirement_count,
+        "status": f.status,
+        "source": f.source,
+        "replaces": (by_id or {}).get(f.replaces_id) if f.replaces_id else None,
+        "retired_at": f.retired_at,
+    }
+
+
 def _service(session: DbSession, user: CurrentUser) -> ComplianceService:
     # role_names, not roles: `roles` is the ORM relationship, and passing it
     # would make every role check compare strings against UserRole objects.
@@ -59,23 +153,15 @@ def _service(session: DbSession, user: CurrentUser) -> ComplianceService:
 
 
 @router.get("/frameworks")
-def list_frameworks(session: DbSession, user: CurrentUser) -> dict[str, Any]:
+def list_frameworks(session: DbSession, user: CurrentUser, include_retired: bool = False) -> dict[str, Any]:
     svc = _service(session, user)
+    everything = svc.frameworks()
+    by_id = {f.id: f.framework_id for f in everything}
     return {
         "frameworks": [
-            {
-                "id": f.id,
-                "framework_id": f.framework_id,
-                "name": f.name,
-                "version": f.version,
-                "authority": f.authority,
-                "adopted": f.adopted,
-                "redistributable": f.redistributable,
-                "licence_note": f.licence_note,
-                "source_url": f.source_url,
-                "requirements": f.requirement_count,
-            }
-            for f in svc.frameworks()
+            _framework_dict(f, by_id)
+            for f in everything
+            if include_retired or f.status != "Retired"
         ],
         # Surfaced so the UI can explain an empty catalogue rather than looking
         # broken: a licensed framework ships with no requirements by design.
@@ -89,7 +175,67 @@ def set_adoption(
 ) -> dict[str, Any]:
     svc = _service(session, user)
     f = svc.set_adoption(framework_id, body.adopted)
-    return {"framework_id": f.framework_id, "adopted": f.adopted}
+    return {"framework_id": f.framework_id, "adopted": f.adopted, "status": f.status, **svc.carried}
+
+
+# -- managing frameworks (CFV-3, CFV-4, ADO-4) -------------------------------------
+
+
+@router.post("/frameworks", status_code=201, dependencies=[MANAGING])
+def create_framework(body: FrameworkCreate, session: DbSession, user: CurrentUser) -> dict[str, Any]:
+    return _framework_dict(_manager(session, user).create(**body.model_dump()))
+
+
+@router.post("/frameworks/import", status_code=201, dependencies=[MANAGING])
+def import_framework(body: FrameworkImport, session: DbSession, user: CurrentUser) -> dict[str, Any]:
+    data = body.model_dump()
+    f = _manager(session, user).import_file(data.pop("format"), data.pop("content"), **data)
+    return _framework_dict(f)
+
+
+@router.patch("/frameworks/{framework_id}", dependencies=[MANAGING])
+def update_framework(framework_id: str, body: FrameworkUpdate, session: DbSession, user: CurrentUser) -> dict[str, Any]:
+    return _framework_dict(_manager(session, user).update(framework_id, **body.model_dump()))
+
+
+@router.post("/frameworks/{framework_id}/requirements", status_code=201, dependencies=[MANAGING])
+def add_requirement(framework_id: str, body: RequirementCreate, session: DbSession, user: CurrentUser) -> dict[str, Any]:
+    r = _manager(session, user).add_requirement(framework_id, **body.model_dump())
+    return {"id": r.id, "ref": r.ref, "title": r.title}
+
+
+@router.post("/frameworks/{framework_id}/requirements/import", dependencies=[MANAGING])
+def import_requirements(framework_id: str, body: RequirementsImport, session: DbSession, user: CurrentUser) -> dict[str, Any]:
+    return _manager(session, user).import_requirements(framework_id, body.format, body.content)
+
+
+@router.patch("/requirements/{requirement_id}", dependencies=[MANAGING])
+def update_requirement(requirement_id: str, body: RequirementUpdate, session: DbSession, user: CurrentUser) -> dict[str, Any]:
+    r = _manager(session, user).update_requirement(requirement_id, **body.model_dump())
+    return {"id": r.id, "ref": r.ref, "title": r.title}
+
+
+@router.delete("/requirements/{requirement_id}", dependencies=[MANAGING])
+def delete_requirement(requirement_id: str, session: DbSession, user: CurrentUser) -> dict[str, Any]:
+    _manager(session, user).delete_requirement(requirement_id)
+    return {"deleted": True}
+
+
+@router.post("/frameworks/{framework_id}/versions", status_code=201, dependencies=[MANAGING])
+def new_version(framework_id: str, body: NewVersion, session: DbSession, user: CurrentUser) -> dict[str, Any]:
+    f = _manager(session, user).new_version(
+        framework_id, new_framework_id=body.framework_id, version=body.version, name=body.name)
+    return _framework_dict(f, {f.replaces_id: framework_id} if f.replaces_id else None)
+
+
+@router.post("/frameworks/{framework_id}/retire", dependencies=[MANAGING])
+def retire_framework(framework_id: str, session: DbSession, user: CurrentUser) -> dict[str, Any]:
+    return _manager(session, user).retire(framework_id)
+
+
+@router.post("/frameworks/{framework_id}/restore", dependencies=[MANAGING])
+def restore_framework(framework_id: str, session: DbSession, user: CurrentUser) -> dict[str, Any]:
+    return _framework_dict(_manager(session, user).restore(framework_id))
 
 
 @router.get("/frameworks/{framework_id}/requirements")

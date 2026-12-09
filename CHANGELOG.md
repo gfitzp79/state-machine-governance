@@ -72,6 +72,43 @@ much of the engine runs under **Settings, Complexity**, without a restart.
   risk from Intake to Monitoring in Low and the database refusing the same
   record once High is restored.
 
+### Added: frameworks are made, imported, versioned and retired in the platform
+
+The compliance module could only use the frameworks shipped as catalogue files.
+Adding your own, loading a licensed one, or replacing a version meant editing
+files and restarting. The Compliance page now does all of it, for the roles
+that adopt frameworks (GRC Engineer, CISO, Admin).
+
+- **New** makes a framework from scratch. **Import** reads a CSV (with the
+  usual column names recognised: ref, control id, clause; title, name;
+  description; domain) or a catalogue-format YAML file.
+- A framework made or imported here is a **draft** (CFV-3). Its details and
+  requirements can change freely, and nothing can be linked or assessed
+  against it. **Adopt and publish** freezes it.
+- **New version** starts a draft copy of a published framework (CFV-4).
+  Adopting it carries each control link on a ref that is still there, moves
+  the assets in scope across, and retires the old version. Positions start
+  again at Not Assessed, because a clause that kept its number may not mean the
+  same thing.
+- **Retire** keeps a framework that anything refers to, out of the list and out
+  of reach; one nothing refers to is deleted (ADO-4). **Restore** brings one
+  back unless its replacement is in use.
+- A licensed catalogue that shipped empty (ISO 27001, PCI DSS and the others)
+  takes its text from **Import requirements**, as well as from
+  `tools/import_framework.py`.
+
+### Fixed: adoption and licensed imports
+
+- **Adoption was reset at every restart.** The catalogue loader set `adopted`
+  from `compliance.adopt` each time it ran, so adopting or dropping a framework
+  in the platform lasted until the next boot. The list now applies on a
+  framework's first load only (ADO-5).
+- **A licensed framework could not be adopted once its text was imported.**
+  AINV-6 was checked on adoption as well as at load, so importing your own
+  licensed copy, as LIC-4 says to, then blocked adopting it. AINV-6 is about
+  the repository and is now checked only where the repository is read.
+- A retired framework's links are skipped by the cascade that revokes coverage
+  when a control fails.
 ### Added: single sign-on through Okta, Entra ID or any OIDC provider (USR-11)
 
 A handful of `OIDC_*` settings in `.env` put a "Sign in with …" button on the

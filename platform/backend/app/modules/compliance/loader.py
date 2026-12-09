@@ -6,6 +6,11 @@ schema. The loader runs at boot and is idempotent: requirements are matched on
 (framework, ref), so re-running it updates text and adds new clauses without
 disturbing any assessment or coverage assertion already recorded against them.
 
+Adoption is read from `compliance.adopt` once, when a framework is first
+loaded. After that it is a decision recorded in the platform (ADO-1), and a
+restart no longer undoes it. A framework retired in the platform stays retired,
+and one created in the platform is never overwritten by a file of the same id.
+
 AINV-6 is enforced here, before anything is written. A catalogue declaring
 `redistributable: false` while carrying requirement prose is refused, loudly,
 with the file named. That is the difference between a licence obligation that is
@@ -107,9 +112,22 @@ def load_catalogues(session: Session) -> list[str]:
             )
         ).scalar_one_or_none()
 
+        first_load = framework is None
         if framework is None:
-            framework = ComplianceFramework(framework_id=framework_id)
+            framework = ComplianceFramework(framework_id=framework_id, source="catalogue",
+                                            status="Published")
             session.add(framework)
+        elif framework.source != "catalogue":
+            # Made in the platform. A file that happens to share its id does
+            # not get to rewrite it.
+            logger.warning(
+                "%s: %s was created in the platform; the file is ignored. Rename one of them.",
+                path, framework_id,
+            )
+            continue
+        elif framework.status == "Retired":
+            logger.info("%s: %s is retired in the platform; not reloaded", path, framework_id)
+            continue
 
         # AINV-7: the version is identity. Changing it in place on a catalogue
         # that already has requirements would re-point existing coverage
@@ -135,7 +153,11 @@ def load_catalogues(session: Session) -> list[str]:
         framework.source_url = data.get("source_url")
         framework.redistributable = bool(data.get("redistributable"))
         framework.licence_note = data.get("licence_note")
-        framework.adopted = framework_id in adopted
+        if first_load:
+            # ADO-1: the configuration says what is in scope on day one. From
+            # then on adoption is a decision made, and audited, in the platform.
+            # Re-reading it here on every boot undid that decision at restart.
+            framework.adopted = framework_id in adopted
         session.flush()
 
         existing = {

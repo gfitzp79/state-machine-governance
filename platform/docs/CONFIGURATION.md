@@ -40,6 +40,7 @@ the setting means, so you can read the rule before you change the number.
 | `policy.compliance_frameworks` | Frameworks selectable as mappings | §15 |
 | `policy.annual_audit_frameworks` | Which mappings force an Annual cycle | §15 (CF-4) |
 | `policy.exceptions` | Exception windows and review triggers | §12.3 |
+| `compliance.adopt` | Catalogue frameworks adopted on their first load. After that, adoption is decided on the Compliance page | §21.4 (ADO-5) |
 | `threat.*` | Local acceptance window and promotion threshold | §19.3 |
 | `roles.definitions` | Your roles and their seniority ordering | §2.1 |
 | `roles.ownership_by_severity` | Minimum seniority to own a risk at each rating | §2.3 |

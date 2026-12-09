@@ -2347,6 +2347,157 @@ def main() -> int:
     check("every profile change is audited", len([a for a in trail if a["action"] == "PROFILE_CHANGED"]) >= 3, len(trail))
     call("PUT", "/engine/profile", {"profile": "High"}, admin)
 
+    section("Frameworks are made, versioned and retired in the platform (CFV-3, CFV-4, ADO-4)")
+    status, _ = call("POST", "/compliance/frameworks",
+                     {"framework_id": "ACME-CTRL-1", "name": "Acme controls", "version": "1"}, analyst)
+    check("an analyst cannot create a framework", status == 403, status)
+    status, acme = call("POST", "/compliance/frameworks",
+                        {"framework_id": "ACME-CTRL-1", "name": "Acme controls", "version": "1"}, grc)
+    check("a GRC Engineer creates one, as a draft made in the platform",
+          status == 201 and acme.get("status") == "Draft" and acme.get("source") == "platform", (status, acme))
+    status, _ = call("POST", "/compliance/frameworks",
+                     {"framework_id": "acme-ctrl-1", "name": "Again", "version": "1"}, grc)
+    check("its id is unique, whatever the case", status == 409, status)
+    status, ac1 = call("POST", "/compliance/frameworks/ACME-CTRL-1/requirements",
+                       {"ref": "AC-1", "title": "Access is reviewed"}, grc)
+    check("a requirement is added to the draft", status == 201, (status, ac1))
+    status, body = call("POST", "/compliance/frameworks/ACME-CTRL-1/requirements",
+                        {"ref": "AC-1", "title": "Twice"}, grc)
+    check("a ref is used once per framework", status == 409, status)
+    status, body = call("POST", "/compliance/frameworks/ACME-CTRL-1/requirements/import", {
+        "format": "csv",
+        "content": "Control ID,Name,Description,Domain\n"
+                   "AC-1,Access is reviewed quarterly,Every quarter.,Access\n"
+                   "AC-2,Leavers lose access,Within a day.,Access\n"
+                   "AC-3,Backups are tested,Monthly.,Resilience\n"}, grc)
+    check("a spreadsheet's columns are recognised by their usual names, adding new refs and updating known ones",
+          status == 200 and body == {"added": 2, "updated": 1}, (status, body))
+    status, body = call("POST", "/compliance/frameworks/ACME-CTRL-1/requirements/import",
+                        {"format": "csv", "content": "Notes,Owner\nX,Y\n"}, grc)
+    check("a CSV without a ref and a title column is refused, naming what is missing",
+          status == 409 and "ref, title" in str(body.get("message")), (status, body.get("message")))
+    _, reqs = call("GET", "/compliance/frameworks/ACME-CTRL-1/requirements", token=grc)
+    by_ref = {r["ref"]: r for r in reqs["requirements"]}
+    check("the imported text and category are kept",
+          by_ref.get("AC-2", {}).get("requirement_text") == "Within a day." and by_ref["AC-2"]["category"] == "Access",
+          by_ref.get("AC-2"))
+    status, _ = call("PATCH", "/compliance/requirements/" + by_ref["AC-3"]["id"], {"title": "Restores are tested"}, grc)
+    check("a draft's requirement is edited", status == 200, status)
+    status, _ = call("DELETE", "/compliance/requirements/" + by_ref["AC-3"]["id"], token=grc)
+    check("and removed", status == 200, status)
+    _, controls = call("GET", "/controls", token=analyst)
+    objective = controls[0]
+    status, body = call("POST", "/compliance/requirements/" + by_ref["AC-1"]["id"] + "/controls",
+                        {"objective_id": objective["id"], "coverage_level": "Full"}, grc)
+    check("no coverage is asserted against a draft (CFV-3)",
+          status == 409 and "CFV-3" in str(body.get("message")), (status, body.get("message")))
+    status, body = call("POST", "/compliance/frameworks/ACME-CTRL-1/adoption", {"adopted": True}, grc)
+    check("adopting the draft publishes it", status == 200 and body.get("status") == "Published", (status, body))
+    status, body = call("POST", "/compliance/frameworks/ACME-CTRL-1/requirements", {"ref": "AC-9", "title": "Late"}, grc)
+    check("a published framework's requirements are frozen (CFV-3)",
+          status == 409 and "CFV-3" in str(body.get("message")), (status, body.get("message")))
+    status, _ = call("PATCH", "/compliance/requirements/" + by_ref["AC-1"]["id"], {"title": "Quietly changed"}, grc)
+    check("including their wording", status == 409, status)
+    status, _ = call("PATCH", "/compliance/frameworks/ACME-CTRL-1", {"version": "1.1"}, grc)
+    check("and its version (AINV-7)", status == 409, status)
+    status, link = call("POST", "/compliance/requirements/" + by_ref["AC-1"]["id"] + "/controls",
+                        {"objective_id": objective["id"], "coverage_level": "Full"}, grc)
+    check("coverage is asserted against the published framework", status in (200, 201), (status, link))
+    asset = next(a for a in assets_now if a.get("compliance_scopes"))
+    status, _ = call("POST", "/compliance/assets/" + asset["id"] + "/scopes",
+                     {"compliance_scopes": asset["compliance_scopes"] + ["ACME-CTRL-1"]}, control_analyst)
+    check("an asset declares it in scope", status == 200, status)
+
+    status, v2 = call("POST", "/compliance/frameworks/ACME-CTRL-1/versions",
+                      {"framework_id": "ACME-CTRL-2", "version": "2"}, grc)
+    check("a new version starts as a draft copy of the old (CFV-4)",
+          status == 201 and v2.get("status") == "Draft" and v2.get("requirements") == 2
+          and v2.get("replaces") == "ACME-CTRL-1", (status, v2))
+    status, body = call("POST", "/compliance/frameworks/ACME-CTRL-1/versions",
+                        {"framework_id": "ACME-CTRL-2b", "version": "2b"}, grc)
+    check("one draft new version at a time", status == 409 and "CFV-4" in str(body.get("message")), status)
+    _, reqs2 = call("GET", "/compliance/frameworks/ACME-CTRL-2/requirements", token=grc)
+    v2_refs = {r["ref"]: r for r in reqs2["requirements"]}
+    call("DELETE", "/compliance/requirements/" + v2_refs["AC-2"]["id"], token=grc)
+    call("POST", "/compliance/frameworks/ACME-CTRL-2/requirements", {"ref": "AC-4", "title": "Keys rotate"}, grc)
+    status, body = call("POST", "/compliance/frameworks/ACME-CTRL-2/adoption", {"adopted": True}, grc)
+    check("adopting the new version replaces the old one",
+          status == 200 and body.get("replaced") == "ACME-CTRL-1", (status, body))
+    check("the link on an unchanged ref is carried across", body.get("links_carried") == 1, body)
+    check("and the assets in the old version's scope move to the new one",
+          asset["name"] in (body.get("assets_moved") or []), body)
+    _, reqs2 = call("GET", "/compliance/frameworks/ACME-CTRL-2/requirements", token=grc)
+    new_ac1 = next(r for r in reqs2["requirements"] if r["ref"] == "AC-1")
+    check("the carried link names where it came from, and the position starts again at Not Assessed",
+          [lk["objective_id"] for lk in new_ac1["links"]] == [objective["id"]]
+          and "ACME-CTRL-1" in (new_ac1["links"][0].get("rationale") or "")
+          and new_ac1["state"] == "Not_Assessed", new_ac1)
+    _, assets_listed = call("GET", "/assets", token=analyst)
+    asset_after = next(a for a in assets_listed if a["id"] == asset["id"])
+    check("the asset now declares the new version and not the old",
+          "ACME-CTRL-2" in asset_after.get("compliance_scopes", [])
+          and "ACME-CTRL-1" not in asset_after.get("compliance_scopes", []), asset_after.get("compliance_scopes"))
+    _, listed = call("GET", "/compliance/frameworks", token=analyst)
+    check("the old version is retired, and out of the list by default",
+          "ACME-CTRL-1" not in {f["framework_id"] for f in listed["frameworks"]})
+    _, everything = call("GET", "/compliance/frameworks?include_retired=true", token=analyst)
+    old = next(f for f in everything["frameworks"] if f["framework_id"] == "ACME-CTRL-1")
+    check("but kept, retired and no longer adopted (ADO-4)",
+          old["status"] == "Retired" and old["adopted"] is False, old)
+    status, body = call("POST", "/compliance/frameworks/ACME-CTRL-1/adoption", {"adopted": True}, grc)
+    check("a retired framework cannot be adopted", status == 409 and "ADO-4" in str(body.get("message")), status)
+    status, body = call("POST", "/compliance/frameworks/ACME-CTRL-1/restore", {}, grc)
+    check("nor restored while the version that replaced it is in use",
+          status == 409 and "ACME-CTRL-2" in str(body.get("message")), (status, body.get("message")))
+    status, body = call("POST", "/compliance/frameworks/ACME-CTRL-2/retire", {}, grc)
+    check("an adopted framework is dropped before it can be retired",
+          status == 409 and "ADO-4" in str(body.get("message")), status)
+    _, trail = call("GET", "/audit?entity_type=compliance_framework&entity_id=" + v2["id"], token=grc)
+    check("publishing and the carry-over are audited",
+          {"PUBLISH", "CARRY_OVER", "VERSION"} <= {a["action"] for a in trail}, {a["action"] for a in trail})
+
+    status, mini = call("POST", "/compliance/frameworks/import", {"format": "yaml", "content": (
+        "id: MINI-1\nname: A small framework\nversion: '1'\nauthority: Us\n"
+        "requirements:\n  - { ref: M-1, title: One }\n  - { ref: M-2, title: Two, requirement_text: Words. }\n")}, grc)
+    check("a whole framework is imported from a catalogue-format YAML file",
+          status == 201 and mini.get("requirements") == 2 and mini.get("status") == "Draft", (status, mini))
+    status, body = call("POST", "/compliance/frameworks/import",
+                        {"format": "yaml", "content": "id: BAD\nname: x\nversion: 1\nrequirements:\n  - { title: no ref }\n"}, grc)
+    check("one with a requirement missing its ref is refused", status == 409 and "no ref" in str(body.get("message")), status)
+    status, body = call("POST", "/compliance/frameworks/MINI-1/retire", {}, grc)
+    check("a framework nothing refers to is deleted rather than retired", status == 200 and body.get("deleted") is True, body)
+
+    status, body = call("POST", "/compliance/frameworks/ISO-27001-2022/requirements/import", {
+        "format": "csv", "content": "ref,title,text\nA.5.1,Policies for information security,From our licensed copy.\n"}, grc)
+    check("a licensed framework that shipped empty takes its text from the organisation's own copy (LIC-4)",
+          status == 200 and body.get("added") == 1, (status, body))
+    status, body = call("POST", "/compliance/frameworks/ISO-27001-2022/adoption", {"adopted": True}, grc)
+    check("and can then be adopted: imported text no longer trips AINV-6", status == 200, (status, body.get("message")))
+    import app.main  # noqa: F401  (registers every model before the loader runs)
+    from app.core.db import SessionLocal as _Session
+    from app.modules.compliance.loader import load_catalogues as _load
+
+    def reload_catalogues():
+        with _Session() as db:
+            _load(db)
+            db.commit()
+
+    reload_catalogues()
+    _, after_boot = call("GET", "/compliance/frameworks", token=grc)
+    iso = next(f for f in after_boot["frameworks"] if f["framework_id"] == "ISO-27001-2022")
+    check("an adoption made in the platform survives the catalogue being loaded again at restart",
+          iso["adopted"] is True and iso["requirements"] == 1, iso)
+    call("POST", "/compliance/frameworks/ISO-27001-2022/adoption", {"adopted": False}, grc)
+    status, body = call("POST", "/compliance/frameworks/ISO-27001-2022/retire", {}, grc)
+    check("a catalogue file's framework is retired, never deleted, since the file would bring it back",
+          status == 200 and body.get("deleted") is False, body)
+    reload_catalogues()
+    _, after_boot = call("GET", "/compliance/frameworks?include_retired=true", token=grc)
+    iso = next(f for f in after_boot["frameworks"] if f["framework_id"] == "ISO-27001-2022")
+    check("and stays retired when the catalogue is loaded again", iso["status"] == "Retired", iso)
+    status, _ = call("POST", "/compliance/frameworks/ISO-27001-2022/restore", {}, grc)
+    check("until it is restored", status == 200, status)
+
     section("Two people act on one record at the same moment")
     import threading
 

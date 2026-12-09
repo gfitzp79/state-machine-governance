@@ -771,15 +771,18 @@ compliance:
   # Directory holding framework catalogues, bind-mounted alongside this file.
   frameworks_dir: /srv/config/frameworks
 
-  # Catalogues to load at boot. A framework present in the directory but absent
-  # here is available to adopt but not yet in scope.
+  # Catalogue frameworks adopted when they are first loaded. A framework present
+  # in the directory but absent here is loaded as reference material, available
+  # to adopt. After the first load, adoption is decided in the platform (the
+  # Compliance page) and a restart does not change it (ADO-5).
   adopt:
     - NIST-CSF-2.0
 
   # AINV-6. Frameworks whose content this repository may not redistribute.
   # A catalogue declaring redistributable: false is refused at boot if it
   # carries requirement text, so the licence is enforced rather than described.
-  # Load these from your own licensed copy with tools/import_framework.py.
+  # Load these from your own licensed copy: Import requirements on the
+  # Compliance page, or tools/import_framework.py. Either writes to the database.
   #
   # This list is a convenience for operators, not legal advice. Verify the
   # current terms of any framework you load.

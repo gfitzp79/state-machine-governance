@@ -69,7 +69,20 @@ class ComplianceService(LifecycleService[RequirementAssessment]):
         # assessments (AINV-8). That is an approver's decision; it was anyone's.
         self._require(APPROVER, "adopting or dropping a framework")
         f = self.framework(framework_id)
+        if adopted and f.status == "Retired":
+            raise Conflict(
+                "ADO-4: " + f.framework_id + " is retired. Restore it first, or adopt the "
+                "version that replaced it.",
+                detail={"rule": "ADO-4"},
+            )
         before = f.adopted
+        self.carried: dict[str, Any] = {}
+        if adopted and not before:
+            from app.modules.compliance.frameworks import FrameworkManager
+
+            # CFV-3 and CFV-4: adopting a draft publishes it, and adopting a new
+            # version takes over from the one it replaces.
+            self.carried = FrameworkManager(self.session, self.actor_id, self.actor_roles).publish_and_carry(f)
         f.adopted = adopted
         f.adopted_at = utcnow() if adopted else None
         self.session.flush()
@@ -150,6 +163,14 @@ class ComplianceService(LifecycleService[RequirementAssessment]):
         objective = self.session.get(ControlObjective, objective_id)
         if objective is None:
             raise NotFound("control objective " + objective_id + " not found")
+        if requirement.framework.status != "Published":
+            raise Conflict(
+                ("CFV-3: " + requirement.framework.framework_id + " is a draft. Adopt it to publish "
+                 "it before asserting coverage against it.")
+                if requirement.framework.status == "Draft" else
+                ("ADO-4: " + requirement.framework.framework_id + " is retired and takes no new coverage."),
+                detail={"rule": "CFV-3" if requirement.framework.status == "Draft" else "ADO-4"},
+            )
         if coverage_level not in governance.coverage_levels:
             raise Conflict(
                 str(coverage_level)
@@ -294,7 +315,11 @@ class ComplianceService(LifecycleService[RequirementAssessment]):
                 detail={"rule": "PERM-1", "record": "asset", "allowed": list(allowed)},
             )
 
-        known = {f.framework_id for f in self.frameworks()}
+        before_scopes = set(asset.compliance_scopes or [])
+        # A draft is not in use yet and a retired framework no longer is, so
+        # neither can be newly declared; one already declared may stay.
+        known = {f.framework_id for f in self.frameworks()
+                 if f.status == "Published" or f.framework_id in before_scopes}
         unknown = [s for s in scopes if s not in known]
         if unknown:
             raise Conflict(
