@@ -38,14 +38,23 @@ The reference implementation is in [`/platform`](./platform). It is a working,
 open-source GRC platform: modular, object-oriented, dockerised, and licensed
 Apache-2.0.
 
+Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) first
+(macOS, Windows) or Docker Engine with the Compose plugin (Linux), and make sure
+it is running. Apple Silicon and Intel Macs are both supported.
+
 ```bash
 git clone https://github.com/gfitzp79/state-machine-governance.git
 cd state-machine-governance/platform
 cp .env.example .env
-docker compose up -d
+docker compose up -d --build
 ```
 
+Do not skip the `cp` step: without a `.env` the platform starts in production
+mode and refuses the shipped secret and demo data.
+
 Open <http://localhost:8080> and sign in as `analyst@example.com` / `changeme123`.
+First boot builds three images, so allow a few minutes; `docker compose ps`
+shows when `api` and `web` are healthy. Port 8080 taken? Set `WEB_PORT` in `.env`.
 
 **10 state machines · 70 gated transitions · 65 invariants · 30 cascade events**,
 served live from the running engine at `/api/engine/*` rather than transcribed
