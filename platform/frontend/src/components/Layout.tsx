@@ -286,9 +286,16 @@ function GoLive() {
       {open && (
         <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-xs leading-relaxed">
           <li>
-            In <span className="mono">platform/.env</span>, set <span className="mono">SEED_DEMO_DATA=false</span>,{' '}
-            <span className="mono">ENVIRONMENT=production</span> and a new <span className="mono">JWT_SECRET</span>{' '}
-            (<span className="mono">openssl rand -hex 32</span>).
+            Open <span className="mono">platform/.env</span> in a text editor and change three lines:{' '}
+            <span className="mono">SEED_DEMO_DATA=false</span>, <span className="mono">ENVIRONMENT=production</span>{' '}
+            and <span className="mono">JWT_SECRET=</span> followed by a new secret of your own.
+            <div className="mt-1 text-slate-600 dark:text-amber-200/80">
+              Why a secret? It is the platform's private signing key. Every sign-in is stamped with it, which is how the
+              platform tells a real session from a forged one. The one that ships is public on GitHub, so anyone could
+              use it to pose as any user, Admin included. To make your own, run{' '}
+              <span className="mono">openssl rand -hex 32</span> in Terminal and paste the long string it prints after{' '}
+              <span className="mono">JWT_SECRET=</span>. Keep it private. Changing it later signs everyone out.
+            </div>
           </li>
           <li>
             Set <span className="mono">BOOTSTRAP_ADMIN_EMAIL</span> and{' '}

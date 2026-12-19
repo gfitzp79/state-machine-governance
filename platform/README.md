@@ -51,7 +51,14 @@ Applications, wait until the whale icon reports it is running, then re-run
 `docker compose up -d --build` in this folder. Nothing in the repository needs
 changing.
 
-Change `JWT_SECRET` in `.env` before this is reachable by anyone but you:
+Change `JWT_SECRET` in `.env` before this is reachable by anyone but you.
+
+*Why:* the secret is the platform's private signing key. Every sign-in is
+stamped with it, which is how the platform tells a real session from a forged
+one. The value that ships is public on GitHub, so anyone who knows it could
+pose as any user, Admin included. That is why the platform refuses to start in
+production with it. Generate your own and paste the output after `JWT_SECRET=`
+in `.env` (keep it private; changing it later signs everyone out):
 
 ```bash
 openssl rand -hex 32
