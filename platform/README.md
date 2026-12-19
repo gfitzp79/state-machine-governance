@@ -23,20 +23,42 @@ follows one rule from the specification through to the test that proves it.
 ## Install
 
 Requires Docker with Compose v2. Nothing else: no Python, Node or PostgreSQL on
-the host.
+the host. On macOS (Apple Silicon or Intel) or Windows, install
+[Docker Desktop](https://www.docker.com/products/docker-desktop/) and start it
+before running anything; on Linux, Docker Engine plus the Compose plugin.
 
 ```bash
 git clone https://github.com/gfitzp79/state-machine-governance.git
 cd state-machine-governance/platform
 cp .env.example .env
-docker compose up -d
+docker compose up -d --build
 ```
 
-Open <http://localhost:8080> and sign in as `analyst@example.com` /
-`changeme123`. First boot builds the images, creates the schema, installs the
-immutability triggers and seeds a demo dataset.
+Keep the `cp` step: without a `.env` the compose file defaults to production
+mode, which refuses the shipped `JWT_SECRET` and the demo data.
 
-Change `JWT_SECRET` in `.env` before this is reachable by anyone but you:
+Open <http://localhost:8080> and sign in as `analyst@example.com` /
+`changeme123`. First boot builds three images (allow a few minutes), creates
+the schema, installs the immutability triggers and seeds a demo dataset.
+`docker compose ps` shows when `api` and `web` are healthy. If port 8080 is in
+use, set `WEB_PORT` in `.env`. Stop with `docker compose down`; add `-v` to
+also delete the database.
+
+**macOS: `failed to connect to the docker API at unix:///Users/<you>/.docker/run/docker.sock ... no such file or directory`.**
+Docker Desktop is not running (or not installed), so there is no Docker socket
+yet. Install it (`brew install --cask docker`, or from docker.com), open it from
+Applications, wait until the whale icon reports it is running, then re-run
+`docker compose up -d --build` in this folder. Nothing in the repository needs
+changing.
+
+Change `JWT_SECRET` in `.env` before this is reachable by anyone but you.
+
+*Why:* the secret is the platform's private signing key. Every sign-in is
+stamped with it, which is how the platform tells a real session from a forged
+one. The value that ships is public on GitHub, so anyone who knows it could
+pose as any user, Admin included. That is why the platform refuses to start in
+production with it. Generate your own and paste the output after `JWT_SECRET=`
+in `.env` (keep it private; changing it later signs everyone out):
 
 ```bash
 openssl rand -hex 32
