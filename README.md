@@ -7,6 +7,11 @@
 **An open-source GRC platform, and the specification it is built from, in which
 the rules are enforced by the system instead of written down and hoped for.**
 
+**Now with a fully functional, illustrative app that joins GRC, an asset
+register and threat modelling in one system.** It starts with one command and a
+worked demo dataset, ready to [test](#try-it-in-ten-minutes) and
+[build upon](#build-on-it).
+
 Risks, controls, policies, threat models and compliance requirements each move
 through a lifecycle that refuses what the rules do not allow, and names the rule
 when it does. A change to one record moves the records that depend on it: a
@@ -18,6 +23,9 @@ transaction.
 
 - **Enforced lifecycles.** Every step names the rule that refused it, and every
   change lands in an audit trail that cannot be edited.
+- **One asset register underneath everything.** Controls are deployed onto
+  assets, threat models are scoped to them and risks name the ones they concern.
+  Once a risk names its assets, only controls running on those assets reduce it.
 - **Threat modelling wired into GRC.** Engineering's threat models sit beside the
   risk register: a threat that cannot be mitigated in time becomes a risk, and a
   failed control reopens the threat it covered.
@@ -58,6 +66,53 @@ acceptance windows, escalation SLAs, and everything this specification marks
 `[CUSTOMISE]`.
 Aligning the platform to your framework is a file edit and a restart, not a fork.
 See the [configuration guide](./platform/docs/CONFIGURATION.md).
+
+## Try it in ten minutes
+
+The demo data is a fictional payments company with four assets, five controls,
+five risks, three policies and a signed-off threat model. One asset, the
+**Payments API**, connects all three parts of the app, so follow it through.
+Every demo account uses the password `changeme123`.
+
+1. **Assets.** Sign in as `controlanalyst@example.com` and open **Controls**. The
+   asset register is below the control library: each asset has a tier, a system
+   owner and the compliance frameworks it is in scope for.
+2. **Threat model.** Open **Threat models**, then `TM-001`. It is scoped to the
+   Payments API, and its **Environment** tab shows which controls on that asset
+   are effective, which are weak, and where the gaps are. `THR-001` is mitigated by the multi-factor authentication control, `CTL-001`.
+3. **GRC.** Open **Risks**, then `RISK-001`. The same control brings it down from
+   20 Critical to 15 High.
+4. **Break something.** Open `CTL-001` under **Controls**, open its deployment
+   `DEP-002` on the Payments API, and record a failing test.
+5. **Look again.** `RISK-001` reports 20 Critical, `THR-001` is open, and `TM-001`
+   is back in Review with both sign-offs removed. The audit trail shows why.
+
+The [platform README](./platform/README.md#demo-accounts) lists the other demo
+accounts and more refusals to provoke. To start again from clean demo data, run
+this in `platform/`. It deletes everything in the local database:
+
+```bash
+docker compose down -v && docker compose up -d
+```
+
+## Build on it
+
+The app is illustrative: a complete, working example to test, take apart and
+adapt, not a finished product. It is pre-1.0, so read the
+[known limitations](./platform/README.md#known-limitations) and
+[going live](./platform/README.md#going-live) before putting real data in it.
+
+| You want to | Start here |
+|---|---|
+| Match it to your organisation | [`governance.yml`](./platform/config/governance.yml): a file edit and a restart |
+| Run more or less process | **Settings, Complexity**, as an Admin |
+| Connect another tool | The REST API. With the development settings in `.env.example`, the running app publishes its OpenAPI description at `/api/openapi.json` |
+| Add a rule, a gate or a whole domain | [CONTRIBUTING.md](./CONTRIBUTING.md#the-one-architectural-rule), which says where each kind of change belongs |
+| Check your changes | The [test suites](./platform/README.md#verifying-it), which exercise the rules against a live API |
+| Build your own from the rules alone | The [specification](./specification/codified-rules.md) and the [methodology](./methodology/) |
+
+The platform is Apache-2.0, so you can fork it, change it and use it
+commercially.
 
 ---
 

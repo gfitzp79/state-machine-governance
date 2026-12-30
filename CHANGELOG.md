@@ -13,6 +13,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed: the README introduces the app as something to test and build on
+
+The root README now opens with the illustrative app and its three connected
+parts: GRC, the asset register and threat modelling. It adds a ten-minute
+walkthrough of the demo data that follows one asset through all three, and a
+guide to where to start when building on it.
+
 ### Fixed: the framework import tool could not run
 
 `tools/import_framework.py` stopped on a model registration error before reading
