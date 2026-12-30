@@ -14,7 +14,10 @@ run against a freshly seeded database. It refuses to start otherwise.
 from __future__ import annotations
 
 import json
+import os
+import re
 import secrets
+import subprocess
 import sys
 from datetime import date, timedelta
 import urllib.error
@@ -28,6 +31,15 @@ def new_password():
     """A random password for an account this run creates. Nothing about these
     accounts needs to be known in advance, so nothing is written down."""
     return secrets.token_urlsafe(12)
+
+
+def fetch(path):
+    """A GET whose body is not JSON: the status and the text."""
+    try:
+        with urllib.request.urlopen(BASE.removesuffix("/api") + path) as res:
+            return res.status, res.read().decode()
+    except urllib.error.HTTPError as exc:
+        return exc.code, ""
 
 
 def days_from_now(days):
@@ -1664,7 +1676,6 @@ def main() -> int:
     # The engine page claims to show every lifecycle, so hold it to the source:
     # the compliance machine was once defined, enforced and missing from here.
     import pathlib
-    import re
     sources = [p.read_text(encoding="utf-8")
                for p in pathlib.Path(__file__).parent.glob("app/modules/*/machine.py")]
     defined = sum(len(re.findall(r"= StateMachine\(", s)) for s in sources)
@@ -2380,6 +2391,25 @@ def main() -> int:
     winner = next(t for t, code in outcomes if code == 200)
     check("and the record is in the state the winner chose",
           twin_now.get("lifecycle_state") == winner, (twin_now.get("lifecycle_state"), winner))
+
+    section("The API docs load under script-src 'self', in development only")
+    status, page = fetch("/api/docs")
+    check("the docs page is served", status == 200, status)
+    scripts = re.findall(r"<script([^>]*)>(.*?)</script>", page, re.S)
+    check("no script on it is inline",
+          bool(scripts) and all("src=" in attrs and not body.strip() for attrs, body in scripts), scripts)
+    linked = [u for u in re.findall(r'(?:src|href)="([^"]+)"', page) if not u.startswith("data:")]
+    check("every asset is served by this API",
+          bool(linked) and all(u.startswith("/api/docs/assets/") and fetch(u)[0] == 200 for u in linked), linked)
+    production = subprocess.run(
+        [sys.executable, "-c",
+         "from app.main import app; print([p for p in (getattr(r, 'path', '') for r in app.routes)"
+         " if 'docs' in p or 'openapi' in p or p == '/api/health'])"],
+        env={**os.environ, "ENVIRONMENT": "production", "SEED_DEMO_DATA": "false",
+             "JWT_SECRET": secrets.token_urlsafe(32)},
+        capture_output=True, text=True)
+    check("outside development neither the docs nor the schema has a route",
+          production.stdout.strip() == "['/api/health']", production.stdout + production.stderr[-500:])
 
     section("Audit trail captured the whole run")
     status, audit = call("GET", "/audit?limit=500", token=ciso)

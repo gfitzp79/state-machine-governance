@@ -23,3 +23,7 @@ Creative Commons Attribution 4.0 International (CC BY 4.0). See ../LICENSE.
 
 The two are deliberately licensed differently: CC BY 4.0 suits the documents,
 and Creative Commons advises against applying its licences to software.
+
+backend/app/api_docs/static/vendor contains unmodified files from Swagger UI
+(swagger-ui-dist 5.36.0), Copyright SmartBear Software Inc., licensed under the
+Apache License, Version 2.0. Its LICENSE and NOTICE are in that directory.

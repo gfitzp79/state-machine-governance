@@ -13,6 +13,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed: the API docs page was blank
+
+With `ENVIRONMENT=development`, `/api/docs` loaded Swagger UI from a CDN and
+started it with an inline script, and the Content-Security-Policy blocked both.
+The API now serves Swagger UI itself (5.36.0), with no inline script. The policy
+is unchanged, and the page and the schema remain off outside development.
+
 ### Fixed: the framework import tool could not run
 
 `tools/import_framework.py` stopped on a model registration error before reading

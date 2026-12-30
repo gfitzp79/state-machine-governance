@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
+from app import api_docs
 from app.core.config import SHIPPED_SECRETS, settings
 from app.core import authz
 from app.core.governance import governance
@@ -61,7 +62,8 @@ app = FastAPI(
         "transition is gated, every hard rule is an invariant checked before commit, and "
         "state changes propagate across entities rather than sitting in isolated records."
     ),
-    docs_url="/api/docs" if settings.is_development else None,
+    # The built-in page needs a CDN and an inline script; see app/api_docs.
+    docs_url=None,
     openapi_url="/api/openapi.json" if settings.is_development else None,
     redoc_url=None,
     lifespan=lifespan,
@@ -115,6 +117,10 @@ async def integrity_error_handler(_request: Request, exc: IntegrityError) -> JSO
             "constraint": constraint,
         },
     )
+
+
+if settings.is_development:
+    api_docs.mount(app)
 
 
 @app.get("/api/health", tags=["system"])
